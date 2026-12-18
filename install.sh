@@ -118,6 +118,15 @@ else
     grep -q 'conf.d/webconsole.conf' /etc/lighttpd/lighttpd.conf || \
         echo 'include "/etc/lighttpd/conf.d/webconsole.conf"' >> /etc/lighttpd/lighttpd.conf
 fi
+# lighttpd refuses to start if its log directory is missing. Packages create it,
+# but diskless/PXE images and tmpfs /var/log may not have it, so recreate it on
+# every boot via tmpfiles.d.
+cat > /etc/tmpfiles.d/webconsole-lighttpd.conf <<TMPF
+d /var/log/lighttpd   0750 $LIGHTTPD_USER $LIGHTTPD_USER -
+d /var/cache/lighttpd 0750 $LIGHTTPD_USER $LIGHTTPD_USER -
+TMPF
+systemd-tmpfiles --create /etc/tmpfiles.d/webconsole-lighttpd.conf
+command -v restorecon >/dev/null && restorecon -R /var/log/lighttpd /var/cache/lighttpd 2>/dev/null || true
 lighttpd -tt -f /etc/lighttpd/lighttpd.conf
 
 # ---------------------------------------------------------------- SELinux / firewall (RHEL family)
@@ -148,7 +157,12 @@ systemctl daemon-reload
 systemctl enable --now webconsole
 systemctl restart webconsole
 systemctl enable lighttpd
-systemctl restart lighttpd
+systemctl reset-failed lighttpd 2>/dev/null || true
+if ! systemctl restart lighttpd; then
+    echo "lighttpd failed to start. Last log lines:"
+    journalctl -u lighttpd -n 15 --no-pager || true
+    exit 1
+fi
 
 if [ ! -s "$ETC/htpasswd" ]; then
     say "Create the first web login"
