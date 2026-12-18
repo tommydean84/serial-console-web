@@ -52,7 +52,8 @@ run `picocom -b 9600 /dev/ttyUSB0`; it respects this app's locks.
 ## Install
 
 Works on Debian 11+ / Ubuntu 22.04+ and AlmaLinux / Rocky 8 and 9 (lighttpd comes from
-EPEL there). Uses only distro packages plus `aiohttp` from PyPI. The Debian/Ubuntu path
+EPEL there; on AlmaLinux 8 the installer adds Python 3.12 from AppStream alongside the
+stock 3.6, which is too old for aiohttp). Uses only distro packages plus `aiohttp` from PyPI. The Debian/Ubuntu path
 has been run end to end on Ubuntu 24.04; the AlmaLinux path (EPEL, SELinux, firewalld)
 is written but not yet tried on a real Alma box.
 

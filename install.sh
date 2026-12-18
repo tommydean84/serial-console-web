@@ -28,6 +28,11 @@ elif command -v dnf >/dev/null; then
         dnf install -y epel-release
     fi
     dnf install -y lighttpd python3 openssl
+    # AlmaLinux 8's default python3 is 3.6, too old for current aiohttp.
+    # Pull in a newer side-by-side Python from AppStream (does not replace python3).
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+        dnf install -y python3.12 || dnf install -y python3.11 || dnf install -y python39
+    fi
     dnf install -y lighttpd-mod-openssl 2>/dev/null || true
     dnf install -y policycoreutils-python-utils 2>/dev/null || true
     LIGHTTPD_USER=lighttpd
@@ -52,13 +57,26 @@ rm -rf "$PREFIX/webconsole" "$PREFIX/static"
 cp -r "$SRC/webconsole" "$SRC/static" "$PREFIX/"
 cp "$SRC/requirements.txt" "$SRC/README.md" "$PREFIX/"
 find "$PREFIX/webconsole" -name '__pycache__' -prune -exec rm -rf {} +
-if [ ! -x "$PREFIX/venv/bin/python" ]; then
-    python3 -m venv "$PREFIX/venv"
+# Pick the newest Python >= 3.8 on the box.
+PY=
+for c in python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3; do
+    if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+        PY=$(command -v "$c"); break
+    fi
+done
+[ -n "$PY" ] || { echo "Need Python 3.8 or newer (found: $(python3 -V 2>&1))"; exit 1; }
+echo "Using $PY ($("$PY" -V 2>&1))"
+# Rebuild the venv if it is missing or was made with an older/different Python.
+if [ ! -x "$PREFIX/venv/bin/python" ] || \
+   [ "$("$PREFIX/venv/bin/python" -V 2>&1)" != "$("$PY" -V 2>&1)" ]; then
+    rm -rf "$PREFIX/venv"
+    "$PY" -m venv "$PREFIX/venv"
 fi
-if ! "$PREFIX/venv/bin/pip" install -q --upgrade -r "$PREFIX/requirements.txt"; then
-    echo "pip could not download aiohttp (no internet?)."
-    echo "Install your distro's python3-aiohttp and recreate the venv with --system-site-packages:"
-    echo "  rm -rf $PREFIX/venv && python3 -m venv --system-site-packages $PREFIX/venv"
+# Old bundled pip can't install prebuilt wheels and falls back to compiling.
+"$PREFIX/venv/bin/python" -m pip install -q --upgrade pip || true
+if ! "$PREFIX/venv/bin/python" -m pip install -q --upgrade -r "$PREFIX/requirements.txt"; then
+    echo "pip could not install aiohttp. Check internet/proxy access to pypi.org and"
+    echo "files.pythonhosted.org (pip honours https_proxy=http://proxy:port)."
     exit 1
 fi
 chown -R root:root "$PREFIX"
