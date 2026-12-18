@@ -1,0 +1,39 @@
+[Unit]
+Description=Web serial console backend
+Documentation=file:///opt/webconsole/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=webconsole
+Group=webconsole
+SupplementaryGroups=dialout
+EnvironmentFile=-/etc/webconsole/webconsole.env
+WorkingDirectory=/opt/webconsole
+ExecStart=/opt/webconsole/venv/bin/python -m webconsole
+Restart=on-failure
+RestartSec=2
+
+# Hardening. The service only needs the serial devices and its log dir.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+StateDirectory=webconsole
+LogsDirectory=webconsole
+# UUCP lock files (LCK..ttyUSB0) so minicom/screen/picocom see the port as busy
+ReadWritePaths=-/run/lock -/var/lock
+# Only allow USB serial devices (ttyUSB = FTDI/PL2303/CP210x, ttyACM = CDC-ACM).
+# If you add /dev/ttyS* to WEBCONSOLE_PORT_GLOBS, also add: DeviceAllow=char-ttyS rw
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+
+[Install]
+WantedBy=multi-user.target

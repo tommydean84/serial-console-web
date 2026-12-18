@@ -1,0 +1,224 @@
+# serial-console-web
+
+A browser front end for USB serial adapters. Plug adapters into a small Linux box
+on the lab network, browse to it, pick a port and settings, and each connection
+opens as a full terminal in its own browser tab.
+
+Built for testing data-center gear: switches, routers, PDUs and Sun SPARC servers
+(including sending a real serial **BREAK** to get to the OBP `ok` prompt).
+
+* Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
+  `by-path` names, USB vendor/product/serial number and optional friendly labels
+* Baud 300 to 4M, 5-8 data bits, none/even/odd/mark/space parity, 1 or 2 stop bits,
+  no / RTS-CTS / XON-XOFF flow control, with presets
+* xterm.js terminal per tab (bundled, works with no internet access)
+* **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
+* DTR / RTS toggles, Enter = CR/CRLF/LF, Backspace = DEL/^H, save session log
+* Port locking: one person controls a port at a time; others see who has it and can
+  **watch read-only** or **take over**. minicom, screen and picocom on the box also
+  see the port as busy
+* Recent output is replayed when someone joins or reconnects, and every session can be
+  logged to `/var/log/webconsole`
+* Unplugging an adapter closes the session cleanly and tells the browser
+
+```
+ browser ──HTTPS + basic auth──▶ lighttpd :443 ──┬── static UI (/opt/webconsole/static)
+                                                 └── /api, /ws ──▶ Python backend 127.0.0.1:8080
+                                                                    └── /dev/ttyUSB0, ttyUSB1, …
+```
+
+## Should I use ser2net?
+
+**Not for this.** The backend talks to the serial ports directly, and that is the
+recommended setup. ser2net is an excellent tool, but putting it in the middle makes
+this harder rather than easier:
+
+* **Per-connection settings.** Here, the person opening the port picks baud, parity
+  and so on. With ser2net those live in `ser2net.yaml` per port, so changing them from
+  the browser would mean speaking RFC 2217 to ser2net.
+* **BREAK, DTR and RTS** are a single `ioctl` on a local port. Through ser2net they
+  need telnet/RFC 2217 control commands.
+* **USB adapters move around.** `ttyUSB0` today can be `ttyUSB1` after a replug. The
+  backend rescans every time the page refreshes; ser2net needs every adapter written
+  into its config.
+* **Locking and "who has it"** come for free when one program owns the port.
+* **One less service** to install, secure and debug.
+
+Where ser2net *is* useful is plain telnet/SSH access from PuTTY or SecureCRT without a
+browser. You can run both, but not on the same port at the same time: whichever opens
+a port first holds it. If you only want occasional CLI access, `ssh` into the box and
+run `picocom -b 9600 /dev/ttyUSB0`; it respects this app's locks.
+
+## Install
+
+Works on Debian 11+ / Ubuntu 22.04+ and AlmaLinux / Rocky 8 and 9 (lighttpd comes from
+EPEL there). Uses only distro packages plus `aiohttp` from PyPI. The Debian/Ubuntu path
+has been run end to end on Ubuntu 24.04; the AlmaLinux path (EPEL, SELinux, firewalld)
+is written but not yet tried on a real Alma box.
+
+```bash
+git clone https://github.com/<you>/serial-console-web.git
+cd serial-console-web
+sudo ./install.sh
+```
+
+The installer:
+
+1. installs `lighttpd`, `python3`, `openssl` (and EPEL on AlmaLinux)
+2. creates a `webconsole` system user in the `dialout` group (that group owns the serial devices)
+3. copies the app to `/opt/webconsole` with a Python venv
+4. writes `/etc/webconsole/webconsole.env`, a self-signed TLS certificate and an empty user file
+5. enables the lighttpd config and the `webconsole` systemd service
+6. on AlmaLinux: sets SELinux labels/booleans and opens http/https in firewalld
+7. asks for the first username and password
+
+Then browse to `https://<box-ip>/`.
+
+Re-running `install.sh` upgrades the app and keeps your users, certificate and settings.
+
+### Managing users
+
+```bash
+sudo webconsole-passwd alice      # add or change password
+sudo webconsole-passwd -d alice   # delete
+sudo webconsole-passwd -l         # list
+```
+
+Passwords are stored as SHA-512 crypt hashes in `/etc/webconsole/htpasswd`. The
+username shows up in the port list ("in use by alice") and in the logs.
+
+### Settings
+
+Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
+
+| Setting | Default | |
+|---|---|---|
+| `WEBCONSOLE_PORT_GLOBS` | `/dev/ttyUSB* /dev/ttyACM*` | Devices that can be listed and opened. Add `/dev/ttyS*` for built-in RS-232 (and `DeviceAllow=char-ttyS rw` in the unit) |
+| `WEBCONSOLE_LOG_DIR` | `/var/log/webconsole` | One log file per session. Empty to disable |
+| `WEBCONSOLE_ALLOW_VIEW` | `yes` | Others may watch an open port read-only |
+| `WEBCONSOLE_ALLOW_TAKEOVER` | `yes` | Others may take control; the current user drops to read-only |
+| `WEBCONSOLE_UUCP_LOCKS` | `yes` | Create `/run/lock/LCK..ttyUSB0` for minicom/screen |
+| `WEBCONSOLE_SCROLLBACK_BYTES` | `65536` | Output replayed to someone joining |
+| `WEBCONSOLE_DEFAULT_BAUD` | `9600` | |
+| `WEBCONSOLE_ALIASES` | `/etc/webconsole/aliases.json` | Friendly port names, see below |
+
+### Friendly port names
+
+USB numbering isn't stable, but `/dev/serial/by-path` names are tied to the physical
+USB socket, and `by-id` names to the specific cable (FTDI cables have a unique serial).
+Map either to a label in `/etc/webconsole/aliases.json`:
+
+```json
+{
+  "usb-FTDI_FT232R_USB_UART_A10KXYZ1-if00-port0": "Blue FTDI cable #3",
+  "pci-0000:00:14.0-usb-0:2:1.0-port0": "Front-left USB socket"
+}
+```
+
+The names to use are shown under each port on the web page. The file is reread on
+every refresh, no restart needed.
+
+## Port locking: how collisions are prevented
+
+When someone opens a port the backend:
+
+1. checks and creates a UUCP lock file `/run/lock/LCK..ttyUSB0` (what minicom, screen,
+   cu and picocom check),
+2. takes an exclusive `flock()` on the device,
+3. sets the kernel's exclusive mode (`TIOCEXCL`), so any other non-root program
+   that tries to open the port gets "Device or resource busy".
+
+Inside the web app, a port has one **controller** and any number of **watchers**. A
+second person who clicks the port sees "In use by alice from 10.1.2.3 for 12m" and can
+**Watch** (read-only, sees the last 64 KB and everything after) or **Take over**
+(confirmed; alice is told and switched to read-only). The controller can also
+**Release control**. When the last tab closes, the port is closed and unlocked.
+Turn watching or takeover off in the settings if you'd rather have a hard lock.
+
+## Sun SPARC notes
+
+* **Send BREAK** holds the TX line in the break state for the chosen time (500 ms is
+  a good default; some USB adapters need 1 s). On a running Solaris system this stops
+  the OS and drops to the OBP `ok` prompt. Type `go` to resume. The button asks first.
+* **Alt BREAK (~^B)** sends `Enter`, `~`, `Ctrl-B` with short pauses, which Solaris
+  accepts when `KEYBOARD_ABORT=alternate` is set in `/etc/default/kbd`.
+* Consider setting `KEYBOARD_ABORT=alternate` on production Solaris hosts. Plugging,
+  unplugging or power-cycling a USB adapter can glitch the line and look like a
+  BREAK, which halts the server. With the alternate sequence, only the deliberate
+  `~^B` does that.
+* Sun SER MGT / TTYA ports default to 9600 8N1. The RJ-45 serial management port uses
+  the same pinout as a Cisco console, so a standard USB-to-RJ45 rollover cable works.
+* Prefer FTDI-based adapters. Some PL2303 clones send BREAK unreliably or not at all.
+
+## Security notes for the lab VLAN
+
+Anyone who can log in here can halt servers and reconfigure switches, so treat it like
+console-server access.
+
+* **Always use HTTPS.** Basic auth sends the password with every request, which is
+  only safe inside TLS. HTTP redirects to HTTPS. To get rid of the browser warning,
+  replace `/etc/webconsole/tls/webconsole.crt` and `.key` with a certificate from your
+  internal CA, then `systemctl restart lighttpd`.
+* **The backend listens on 127.0.0.1 only.** lighttpd does the authentication and
+  passes the username to it. Don't change `WEBCONSOLE_HOST` to `0.0.0.0`, as that
+  would skip authentication.
+* **Limit who can reach it.** On the box (firewalld, AlmaLinux):
+  ```bash
+  firewall-cmd --permanent --remove-service=http --remove-service=https
+  firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=10.20.30.0/24 service name=https accept'
+  firewall-cmd --reload
+  ```
+  or in lighttpd (append to the webconsole config):
+  ```
+  $HTTP["remoteip"] != "10.20.30.0/24" { url.access-deny = ( "" ) }
+  ```
+* **SSH:** use keys, disable password login, and keep the box patched
+  (`unattended-upgrades` on Debian, `dnf-automatic` on AlmaLinux).
+* **Accounts:** give each person their own login so "in use by" and the logs are
+  meaningful. Remove leavers with `webconsole-passwd -d`.
+* **Session logs** in `/var/log/webconsole` can contain passwords typed at login
+  prompts (not usually, since devices don't echo them, but some do). Disable
+  `WEBCONSOLE_LOG_DIR` if that matters, or rotate and restrict them.
+* The systemd unit runs the backend as an unprivileged user with a read-only
+  filesystem and access to serial devices only.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| No ports listed | `ls -l /dev/serial/by-id/`, `dmesg \| tail` after plugging in. CH340/CP210x/FTDI/PL2303 drivers are in every stock kernel |
+| "Permission denied" opening a port | `id webconsole` should include `dialout`; `ls -l /dev/ttyUSB0` should show group `dialout` |
+| "in use by another program" | Something else has it: `fuser -v /dev/ttyUSB0`, or `ModemManager` is probing it (`systemctl disable --now ModemManager`) |
+| Page loads, terminal says "connection lost" | `journalctl -u webconsole -e`; on AlmaLinux check `getsebool httpd_can_network_connect` is `on` |
+| Garbage characters | Baud/parity mismatch. Try 9600 8N1, then 115200 8N1 |
+| BREAK does nothing | Try 1 s or 2 s. Some cheap adapters don't support BREAK; FTDI ones do |
+
+Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
+
+## Development
+
+```bash
+python3 -m venv venv && venv/bin/pip install -r requirements.txt
+WEBCONSOLE_LOG_DIR= venv/bin/python -m webconsole --host 0.0.0.0 --port 8080
+# open http://localhost:8080/ (no auth in this mode; the backend serves the UI itself)
+
+sudo apt install socat
+venv/bin/python tests/smoke_test.py      # end-to-end test with a virtual serial cable
+```
+
+Layout:
+
+```
+webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK
+static/            Web UI. index.html = port list, term.html = one terminal
+static/vendor/     xterm.js 6.0 + fit addon (MIT), bundled for offline use
+deploy/            lighttpd config, systemd unit, default settings
+bin/               webconsole-passwd helper
+install.sh         installer for Debian/Ubuntu and AlmaLinux/Rocky
+```
+
+The only runtime dependency beyond the Python standard library is `aiohttp`.
+
+## License
+
+MIT. xterm.js is MIT licensed (see `static/vendor/xterm/LICENSE`).

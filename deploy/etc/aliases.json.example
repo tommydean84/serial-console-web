@@ -1,0 +1,5 @@
+{
+  "usb-FTDI_FT232R_USB_UART_A10KXYZ1-if00-port0": "Blue FTDI cable",
+  "pci-0000:00:14.0-usb-0:2:1.0-port0": "Front-left USB socket",
+  "ttyUSB0": "First adapter"
+}

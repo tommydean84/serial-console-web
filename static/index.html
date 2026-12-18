@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serial Console</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="index">
+<header>
+  <h1>Serial Console <span id="hostname" class="muted"></span></h1>
+  <div class="who" id="who"></div>
+</header>
+
+<main>
+  <section class="panel" id="settings-panel">
+    <h2>Connection settings</h2>
+    <div class="form-row">
+      <label>Preset
+        <select id="preset">
+          <option value="">Custom</option>
+          <option value="9600,8,none,1,none">Sun SPARC / Solaris OBP (9600 8N1)</option>
+          <option value="9600,8,none,1,none">Cisco / Arista / Juniper (9600 8N1)</option>
+          <option value="115200,8,none,1,none">Modern gear (115200 8N1)</option>
+          <option value="38400,8,none,1,none">38400 8N1</option>
+          <option value="19200,8,none,1,none">19200 8N1</option>
+          <option value="9600,7,even,1,none">Legacy 7E1 (9600)</option>
+        </select>
+      </label>
+      <label>Baud <select id="baud"></select></label>
+      <label>Data bits <select id="data_bits"></select></label>
+      <label>Parity <select id="parity"></select></label>
+      <label>Stop bits <select id="stop_bits"></select></label>
+      <label>Flow control
+        <select id="flow">
+          <option value="none">None</option>
+          <option value="rtscts">RTS/CTS (hardware)</option>
+          <option value="xonxoff">XON/XOFF (software)</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint">Settings apply to the next port you open. Each terminal opens in its own browser tab.</p>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Serial ports</h2>
+      <button id="refresh" class="secondary">Refresh</button>
+    </div>
+    <div id="ports"><p class="muted">Loading…</p></div>
+  </section>
+</main>
+
+<footer class="muted" id="footer"></footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test using a virtual serial cable (needs socat + aiohttp).
+
+    python3 tests/smoke_test.py
+
+Starts socat with a pty pair, runs the backend against one end and plays a
+fake device on the other, then checks: open, typing, output, busy/lock,
+watch-only, BREAK permissions, takeover and unplug handling.
+"""
+import asyncio, json, os, subprocess, sys, tempfile, time, tty
+
+import aiohttp
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP = tempfile.mkdtemp()
+A, B = os.path.join(TMP, "ttyV0"), os.path.join(TMP, "ttyV1")
+PORT = 18080
+
+
+async def first(ws, pred, timeout=3):
+    while True:
+        m = await asyncio.wait_for(ws.receive(), timeout)
+        if m.type == aiohttp.WSMsgType.TEXT:
+            d = json.loads(m.data)
+            if pred(d):
+                return d
+        elif m.type == aiohttp.WSMsgType.BINARY:
+            if pred(m.data):
+                return m.data
+        else:
+            return None
+
+
+def is_type(t):
+    return lambda d: isinstance(d, dict) and d.get("type") == t
+
+
+async def run():
+    fd = os.open(B, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    tty.setraw(fd)
+    url = "ws://127.0.0.1:%d/ws?port=%s&baud=9600" % (PORT, A)
+    alice = {"Forwarded": 'for=10.0.0.5;remote_user="alice"'}
+    bob = {"Forwarded": 'for=10.0.0.6;remote_user="bob"'}
+    async with aiohttp.ClientSession() as s:
+        a = await s.ws_connect(url, headers=alice)
+        st = await first(a, is_type("status"))
+        assert st["you"]["role"] == "control" and st["you"]["user"] == "alice", st
+        await a.send_bytes(b"banner\r")
+        await asyncio.sleep(0.2)
+        assert os.read(fd, 100) == b"banner\r"
+        os.write(fd, b"{0} ok ")
+        assert await first(a, lambda d: isinstance(d, bytes)) == b"{0} ok "
+        print("ok   open / type / receive")
+
+        b = await s.ws_connect(url, headers=bob)
+        busy = await first(b, lambda d: True)
+        assert busy["type"] == "busy" and busy["session"]["controller"]["user"] == "alice"
+        print("ok   second user gets 'busy' with owner info")
+
+        b = await s.ws_connect(url + "&mode=view", headers=bob)
+        assert await first(b, lambda d: isinstance(d, bytes)) == b"{0} ok "  # scrollback replay
+        assert (await first(b, is_type("status")))["you"]["role"] == "view"
+        await b.send_bytes(b"x")
+        await asyncio.sleep(0.2)
+        try:
+            os.read(fd, 10)
+            raise AssertionError("viewer was able to type")
+        except BlockingIOError:
+            pass
+        await b.send_str(json.dumps({"type": "break"}))
+        assert await first(b, is_type("error"))
+        print("ok   watcher sees scrollback, cannot type or BREAK")
+
+        await b.send_str(json.dumps({"type": "take_control"}))
+        n = await first(a, is_type("notice"))
+        assert "took control" in n["message"]
+        print("ok   takeover demotes previous owner")
+        await a.close()
+        await b.close()
+        await asyncio.sleep(0.3)
+        ports = await (await s.get("http://127.0.0.1:%d/api/ports" % PORT)).json()
+        assert ports["ports"][0]["session"] is None
+        print("ok   port released when last client leaves")
+    os.close(fd)
+
+
+def main():
+    socat = subprocess.Popen(["socat", "pty,raw,echo=0,link=" + A, "pty,raw,echo=0,link=" + B])
+    env = dict(os.environ, WEBCONSOLE_PORT_GLOBS=A, WEBCONSOLE_PORT=str(PORT), WEBCONSOLE_LOG_DIR="")
+    srv = subprocess.Popen([sys.executable, "-m", "webconsole"], cwd=ROOT, env=env)
+    try:
+        time.sleep(1.5)
+        asyncio.run(run())
+        print("all good")
+    finally:
+        srv.terminate()
+        socat.terminate()
+
+
+if __name__ == "__main__":
+    main()

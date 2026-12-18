@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serial terminal</title>
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="term">
+<div id="toolbar">
+  <span id="title" class="tb-title"></span>
+  <span id="role" class="badge"></span>
+  <span id="conn" class="badge"></span>
+
+  <span class="tb-group">
+    <button id="btn-break" class="danger" title="Hold the line in BREAK. On a Sun this drops to the OBP ok prompt.">Send BREAK</button>
+    <select id="break-ms" title="BREAK length">
+      <option value="250">250 ms</option>
+      <option value="500" selected>500 ms</option>
+      <option value="1000">1 s</option>
+      <option value="2000">2 s</option>
+    </select>
+    <button id="btn-altbreak" class="secondary" title="Solaris alternate break sequence: Enter, ~, Ctrl-B">Alt BREAK (~^B)</button>
+  </span>
+
+  <span class="tb-group" id="lines-group">
+    <label class="tb-check" title="DTR line"><input type="checkbox" id="dtr" checked> DTR</label>
+    <label class="tb-check" title="RTS line"><input type="checkbox" id="rts" checked> RTS</label>
+  </span>
+
+  <span class="tb-group">
+    <button id="btn-control" class="secondary"></button>
+    <button id="btn-reconnect" class="secondary" hidden>Reconnect</button>
+  </span>
+
+  <span class="tb-spacer"></span>
+
+  <span class="tb-group">
+    <details id="opts">
+      <summary class="btn secondary">Options</summary>
+      <div class="menu">
+        <label>Enter sends
+          <select id="opt-enter">
+            <option value="cr">CR (\r)</option>
+            <option value="crlf">CR LF (\r\n)</option>
+            <option value="lf">LF (\n)</option>
+          </select>
+        </label>
+        <label>Backspace sends
+          <select id="opt-bs">
+            <option value="del">DEL (^?)</option>
+            <option value="bs">BS (^H)</option>
+          </select>
+        </label>
+        <label>Font size
+          <select id="opt-font">
+            <option>12</option><option>13</option><option selected>14</option>
+            <option>16</option><option>18</option><option>20</option>
+          </select>
+        </label>
+        <label class="tb-check"><input type="checkbox" id="opt-confirm-break" checked> Confirm before BREAK</label>
+        <label class="tb-check"><input type="checkbox" id="opt-timestamps"> Timestamps in saved log</label>
+        <hr>
+        <button id="btn-clear" class="secondary">Clear screen</button>
+        <button id="btn-save" class="secondary">Save log…</button>
+      </div>
+    </details>
+  </span>
+</div>
+<div id="notice" hidden></div>
+<div id="terminal"></div>
+
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<script src="term.js"></script>
+</body>
+</html>
