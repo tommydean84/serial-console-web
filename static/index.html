@@ -40,13 +40,16 @@
         </select>
       </label>
     </div>
-    <p class="hint">Settings apply to the next port you open. Each terminal opens in its own browser tab.</p>
+    <p class="hint">Settings apply to the next port you open. "Open terminal" gives each port its own browser tab; tick several ports and use "Open selected together" to tile them in one tab and type into all of them at once.</p>
   </section>
 
   <section class="panel">
     <div class="panel-head">
       <h2>Serial ports</h2>
-      <button id="refresh" class="secondary">Refresh</button>
+      <span class="multi-bar">
+        <button id="open-multi" disabled title="Open the ticked ports tiled in one tab, with broadcast typing">Open selected together</button>
+        <button id="refresh" class="secondary">Refresh</button>
+      </span>
     </div>
     <div id="ports"><p class="muted">Loading…</p></div>
   </section>

@@ -64,3 +64,29 @@ body.term { height: 100vh; display: flex; flex-direction: column; overflow: hidd
 #notice { padding: 6px 12px; font-size: 13px; background: #23303f; border-bottom: 1px solid var(--line); }
 #notice.error { background: #3a1f22; color: #f3b5b3; }
 #terminal { flex: 1; min-height: 0; padding: 4px 0 0 6px; background: #0b0e14; }
+
+/* ---------- multi-console page ---------- */
+#sendbar { display: flex; gap: 8px; padding: 6px 10px; background: #151a22; border-bottom: 1px solid var(--line); align-items: flex-start; }
+#cmd { flex: 1; resize: none; font: 13px "DejaVu Sans Mono", Menlo, Consolas, monospace; background: #0f1319; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-height: 32px; }
+#cmd-send { font-size: 13px; padding: 6px 12px; white-space: nowrap; }
+#grid { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 6px; overflow: auto; }
+#grid.has-max { display: block; }
+#grid.has-max .pane:not(.maximized) { display: none; }
+#grid.has-max .pane.maximized { height: 100%; }
+.pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 2px solid var(--line); border-radius: 8px; overflow: hidden; background: #0b0e14; }
+.pane.focused { border-color: var(--accent); }
+body.broadcasting .pane.sync { border-color: var(--red); }
+body.broadcasting .pane.sync.focused { box-shadow: 0 0 0 2px rgba(217, 83, 79, .4); }
+.pane.readonly .pane-term { opacity: .75; }
+.pane-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.pane-head button { font-size: 12px; padding: 2px 8px; }
+.pane-title { font-family: "DejaVu Sans Mono", Menlo, monospace; font-size: 13px; font-weight: 600; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pane-msg { font-size: 12px; padding: 4px 8px; background: #23303f; }
+.pane-msg.error { background: #3a1f22; color: #f3b5b3; }
+.pane-msg button { font-size: 12px; padding: 1px 8px; margin-left: 6px; }
+.pane-term { flex: 1; min-height: 0; padding: 2px 0 0 4px; }
+body.broadcasting #toolbar { box-shadow: inset 0 -2px 0 var(--red); }
+
+/* ---------- port list selection ---------- */
+.port-select { margin-right: 4px; transform: scale(1.2); }
+.multi-bar { display: flex; gap: 8px; align-items: center; }

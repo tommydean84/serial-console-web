@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serial consoles</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="term multi">
+<div id="toolbar">
+  <span class="tb-title" id="title">Consoles</span>
+
+  <span class="tb-group">
+    <label class="tb-check" title="Keys typed in any pane go to every pane with its Sync box ticked">
+      <input type="checkbox" id="broadcast"> <b>Broadcast typing</b>
+    </label>
+    <button id="sync-all" class="secondary" title="Tick Sync on every pane">Sync all</button>
+    <button id="sync-none" class="secondary" title="Untick Sync on every pane">Sync none</button>
+  </span>
+
+  <span class="tb-group">
+    <label class="tb-check">Layout
+      <select id="layout">
+        <option value="auto">Auto</option>
+        <option value="1">1 column</option>
+        <option value="2">2 columns</option>
+        <option value="3">3 columns</option>
+        <option value="4">4 columns</option>
+        <option value="rows">Stacked rows</option>
+      </select>
+    </label>
+  </span>
+
+  <span class="tb-spacer"></span>
+
+  <span class="tb-group">
+    <details id="opts">
+      <summary class="btn secondary">Options</summary>
+      <div class="menu">
+        <label>Enter sends
+          <select id="opt-enter">
+            <option value="cr">CR (\r)</option>
+            <option value="crlf">CR LF (\r\n)</option>
+            <option value="lf">LF (\n)</option>
+          </select>
+        </label>
+        <label>Backspace sends
+          <select id="opt-bs">
+            <option value="del">DEL (^?)</option>
+            <option value="bs">BS (^H)</option>
+          </select>
+        </label>
+        <label>Font size
+          <select id="opt-font">
+            <option>11</option><option>12</option><option selected>13</option>
+            <option>14</option><option>16</option>
+          </select>
+        </label>
+        <label>Delay between lines
+          <select id="opt-linedelay" title="Pause after each line when sending several lines from the command box">
+            <option value="0">none</option>
+            <option value="100">100 ms</option>
+            <option value="300" selected>300 ms</option>
+            <option value="1000">1 s</option>
+          </select>
+        </label>
+        <label class="tb-check"><input type="checkbox" id="opt-confirm-break" checked> Confirm before BREAK</label>
+      </div>
+    </details>
+  </span>
+</div>
+
+<div id="sendbar">
+  <textarea id="cmd" rows="1" placeholder="Command to send to the Sync panes. Enter sends, Shift+Enter adds a line. Paste several lines to send them one by one."></textarea>
+  <button id="cmd-send">Send to <span id="sync-count">0</span> panes</button>
+</div>
+
+<div id="grid"></div>
+
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<script src="multi.js"></script>
+</body>
+</html>

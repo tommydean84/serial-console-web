@@ -5,6 +5,14 @@
   var FIELDS = ["baud", "data_bits", "parity", "stop_bits", "flow"];
   var STORE = "webconsole.settings";
   var meta = null;
+  var selected = {};
+
+  function updateMulti() {
+    var ids = Object.keys(selected);
+    var b = $("open-multi");
+    b.disabled = ids.length === 0;
+    b.textContent = ids.length ? "Open " + ids.length + " selected together" : "Open selected together";
+  }
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -89,7 +97,8 @@
       }
       return '<div class="port">' +
         '<div class="port-main">' +
-          '<div class="port-title">' + esc(title) + ' <code>' + esc(p.device) + "</code></div>" +
+          '<div class="port-title"><input type="checkbox" class="port-select" value="' + esc(p.id) + '"' +
+            (selected[p.id] ? " checked" : "") + ' title="Select for Open selected together"> ' + esc(title) + ' <code>' + esc(p.device) + "</code></div>" +
           '<div class="port-sub">' + details.join(" · ") + "</div>" +
           (p.by_id ? '<div class="port-sub"><span class="muted">by-id:</span> <code>' + esc(p.by_id) + "</code></div>" : "") +
           (p.by_path ? '<div class="port-sub"><span class="muted">by-path:</span> <code>' + esc(p.by_path) + "</code></div>" : "") +
@@ -99,6 +108,10 @@
       "</div>";
     });
     $("ports").innerHTML = rows.join("");
+    var present = {};
+    ports.forEach(function (p) { present[p.id] = true; });
+    Object.keys(selected).forEach(function (id) { if (!present[id]) delete selected[id]; });
+    updateMulti();
   }
 
   function refresh() {
@@ -116,6 +129,19 @@
     var mode = b.getAttribute("data-mode");
     if (mode === "takeover" && !confirm("Take control of this port? The current user will be switched to read-only.")) return;
     openTerminal(b.getAttribute("data-port"), mode);
+  });
+  $("ports").addEventListener("change", function (ev) {
+    if (!ev.target.classList.contains("port-select")) return;
+    if (ev.target.checked) selected[ev.target.value] = true; else delete selected[ev.target.value];
+    updateMulti();
+  });
+  $("open-multi").addEventListener("click", function () {
+    var ids = Object.keys(selected).sort();
+    if (!ids.length) return;
+    var p = new URLSearchParams(currentSettings());
+    p.set("ports", ids.join(","));
+    window.open("multi.html?" + p.toString(), "webconsole-multi-" + ids.join("-"));
+    setTimeout(refresh, 1200);
   });
   $("refresh").addEventListener("click", refresh);
   $("preset").addEventListener("change", function () {

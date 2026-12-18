@@ -14,6 +14,8 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
 * DTR / RTS toggles, Enter = CR/CRLF/LF, Backspace = DEL/^H, save session log
+* **Multi-console view:** tick several ports and open them tiled in one tab, then
+  type into all of them at once (broadcast) or send commands from a shared command box
 * Port locking: one person controls a port at a time; others see who has it and can
   **watch read-only** or **take over**. minicom, screen and picocom on the box also
   see the port as busy
@@ -119,6 +121,24 @@ Map either to a label in `/etc/webconsole/aliases.json`:
 The names to use are shown under each port on the web page. The file is reread on
 every refresh, no restart needed.
 
+## Working on several devices at once
+
+Tick the boxes next to several ports and press **Open N selected together**. They open
+tiled in one browser tab (Auto, 1-4 columns or stacked rows; the &#x26F6; button maximizes
+one pane). Each pane is a normal console with its own BREAK and take-control buttons.
+
+Every pane has a **Sync** box. Two ways to send the same thing to all Sync panes:
+
+* **Broadcast typing** (toolbar checkbox): keys typed in any Sync pane go to every Sync
+  pane, live. Sync panes get a red border while it is on so it's obvious. Typing in a
+  pane without Sync still only goes to that pane, so you can fix one switch mid-way.
+* **Command box** (above the panes): type a command and press Enter to send it to all
+  Sync panes. Paste several lines (or use Shift+Enter) to send a block of config; lines
+  go out one at a time with a pause between them (Options > Delay between lines, default
+  300 ms) so slow consoles don't drop characters.
+
+BREAK is never broadcast; it's always per pane.
+
 ## Port locking: how collisions are prevented
 
 When someone opens a port the backend:
@@ -211,7 +231,8 @@ Layout:
 
 ```
 webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK
-static/            Web UI. index.html = port list, term.html = one terminal
+static/            Web UI. index.html = port list, term.html = one terminal,
+                   multi.html = tiled consoles with broadcast
 static/vendor/     xterm.js 6.0 + fit addon (MIT), bundled for offline use
 deploy/            lighttpd config, systemd unit, default settings
 bin/               webconsole-passwd helper
