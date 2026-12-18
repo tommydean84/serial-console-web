@@ -33,7 +33,8 @@ elif command -v dnf >/dev/null; then
     if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
         dnf install -y python3.12 || dnf install -y python3.11 || dnf install -y python39
     fi
-    dnf install -y lighttpd-mod-openssl 2>/dev/null || true
+    # EL packages use an underscore; lighttpd-filesystem owns /var/log/lighttpd
+    dnf install -y lighttpd-mod_openssl lighttpd-filesystem
     dnf install -y policycoreutils-python-utils 2>/dev/null || true
     LIGHTTPD_USER=lighttpd
 else
