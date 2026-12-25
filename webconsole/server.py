@@ -1,8 +1,9 @@
-"""Web serial console: aiohttp backend.
+"""Web console server: aiohttp backend.
 
-Serves a small JSON API and a WebSocket per terminal. Designed to sit behind
-lighttpd (which does TLS + basic auth and serves the static files), but it can
-also serve the static files itself for testing.
+Serves a small JSON API and a WebSocket per terminal. A terminal can be a
+local serial port, an IPMI Serial-over-LAN session, SSH or telnet. Designed to
+sit behind lighttpd (TLS + basic auth + static files), but it can also serve
+the static files itself for testing.
 """
 
 import argparse
@@ -14,14 +15,19 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import time
 
 from aiohttp import web, WSMsgType
 
-from . import __version__
+from . import __version__, netctl
+from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
-    PortBusy, SerialError, SerialPort, SerialSettings, list_ports, resolve_port,
+    PortBusy, SerialError, SerialSettings, list_ports, resolve_port,
+)
+from .targets import (
+    POWER_ACTIONS, TargetError, TargetStore, ipmi_command, make_channel, public, session_key,
 )
 
 log = logging.getLogger("webconsole")
@@ -32,6 +38,16 @@ def env_bool(name, default):
     if v is None:
         return default
     return v.strip().lower() in ("1", "yes", "true", "on")
+
+
+def default_state_dir():
+    # systemd's StateDirectory= sets STATE_DIRECTORY
+    d = os.environ.get("WEBCONSOLE_STATE_DIR") or os.environ.get("STATE_DIRECTORY")
+    if d:
+        return d.split(":")[0]
+    if os.access("/var/lib/webconsole", os.W_OK):
+        return "/var/lib/webconsole"
+    return os.path.join(os.path.expanduser("~"), ".local", "state", "webconsole")
 
 
 class Config(object):
@@ -51,6 +67,10 @@ class Config(object):
             "WEBCONSOLE_STATIC_DIR",
             os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
         self.default_baud = int(os.environ.get("WEBCONSOLE_DEFAULT_BAUD", "9600"))
+        self.state_dir = default_state_dir()
+        self.enable_targets = env_bool("WEBCONSOLE_ENABLE_TARGETS", True)
+        self.enable_net = env_bool("WEBCONSOLE_ENABLE_NET", True)
+        self.net_ifaces = os.environ.get("WEBCONSOLE_NET_IFACES", "").split() or None
 
     def aliases(self):
         try:
@@ -72,8 +92,7 @@ def client_identity(request, cfg):
     user, ip = None, request.remote
     if cfg.trust_proxy and request.remote in ("127.0.0.1", "::1"):
         fwd = request.headers.get("Forwarded", "")
-        # use the last Forwarded element (the one our own proxy appended)
-        last = fwd.split(",")[-1] if fwd else ""
+        last = fwd.split(",")[-1] if fwd else ""  # the element our own proxy appended
         for m in _FWD_RE.finditer(last):
             key, val = m.group(1).lower(), m.group(3) if m.group(3) is not None else m.group(2)
             if key == "for" and val:
@@ -89,7 +108,7 @@ def client_identity(request, cfg):
 
 
 # --------------------------------------------------------------------------
-# A live serial session: one port, one controlling client, N viewers
+# A live console session: one channel, one controlling client, N viewers
 # --------------------------------------------------------------------------
 
 class Client(object):
@@ -107,13 +126,16 @@ class Client(object):
 
 
 class Session(object):
-    def __init__(self, hub, device, port_id, settings):
+    def __init__(self, hub, key, label, channel, device=None, settings=None, target=None):
         self.hub = hub
         self.cfg = hub.cfg
+        self.key = key
+        self.label = label
+        self.channel = channel
+        self.kind = channel.kind
         self.device = device
-        self.port_id = port_id
         self.settings = settings
-        self.port = SerialPort(device, settings, use_uucp_locks=self.cfg.uucp_locks)
+        self.target = target
         self.clients = []
         self.scrollback = collections.deque()
         self.scrollback_len = 0
@@ -129,30 +151,43 @@ class Session(object):
                 return c
         return None
 
+    def summary(self):
+        if self.kind == "serial":
+            return self.settings.short()
+        t = self.target
+        if self.kind == "ipmi":
+            return "IPMI SOL %s" % t["host"]
+        who = ("%s@" % t["user"]) if t.get("user") else ""
+        port = "" if t["port"] in (22, 23) else ":%d" % t["port"]
+        return "%s %s%s%s" % (self.kind, who, t["host"], port)
+
     def open(self):
-        self.port.open()
-        loop = asyncio.get_event_loop()
-        loop.add_reader(self.port.fd, self._on_readable)
+        self.channel.open()
+        asyncio.get_event_loop().add_reader(self.channel.fd, self._on_readable)
         if self.cfg.log_dir:
             try:
                 os.makedirs(self.cfg.log_dir, exist_ok=True)
                 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-                path = os.path.join(self.cfg.log_dir, "%s-%s.log" % (self.port_id, stamp))
-                self.logfile = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640), "ab", buffering=0)
+                safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.label)[:60]
+                path = os.path.join(self.cfg.log_dir, "%s-%s.log" % (safe, stamp))
+                self.logfile = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640),
+                                         "ab", buffering=0)
             except OSError as e:
                 log.warning("cannot open session log: %s", e)
 
     def _on_readable(self):
         try:
-            data = os.read(self.port.fd, 65536)
+            data = os.read(self.channel.fd, 65536)
         except BlockingIOError:
             return
         except OSError as e:
-            log.warning("%s read error: %s", self.device, e)
+            if self.kind == "serial":
+                log.warning("%s read error: %s", self.label, e)
             data = b""
         if not data:
-            # EOF/EIO: adapter unplugged
-            asyncio.ensure_future(self.close("Serial port disconnected (adapter unplugged?)"))
+            # serial: adapter unplugged; pty: the program exited
+            asyncio.get_event_loop().remove_reader(self.channel.fd)
+            asyncio.ensure_future(self.close(self.channel.exit_reason()))
             return
         self.scrollback.append(data)
         self.scrollback_len += len(data)
@@ -179,24 +214,31 @@ class Session(object):
     async def write(self, data):
         loop = asyncio.get_event_loop()
         async with self.write_lock:
-            await loop.run_in_executor(None, self.port.write, data)
+            await loop.run_in_executor(None, self.channel.write, data)
 
     async def send_break(self, ms):
         loop = asyncio.get_event_loop()
         async with self.write_lock:
-            await loop.run_in_executor(None, self.port.send_break, ms)
+            await loop.run_in_executor(None, self.channel.send_break, ms)
 
     def status(self):
         ctl = self.controller
-        return {
-            "port": self.port_id,
-            "device": self.device,
-            "settings": self.settings.as_dict(),
-            "summary": self.settings.short(),
+        st = {
+            "port": self.label,
+            "kind": self.kind,
+            "device": self.device or (self.target or {}).get("host"),
+            "summary": self.summary(),
             "opened": self.opened,
+            "supports_break": self.channel.supports_break,
+            "supports_lines": self.channel.supports_lines,
             "controller": ctl.info() if ctl else None,
             "viewers": [c.info() for c in self.clients if c.role == "view"],
         }
+        if self.settings is not None:
+            st["settings"] = self.settings.as_dict()
+        if self.target is not None:
+            st["target_id"] = self.target["id"]
+        return st
 
     async def broadcast_status(self, note=None):
         st = self.status()
@@ -217,22 +259,21 @@ class Session(object):
         if not self.clients:
             await self.close()
         else:
-            note = "%s (%s) disconnected" % (client.user, client.role)
-            await self.broadcast_status(note)
+            await self.broadcast_status("%s (%s) disconnected" % (client.user, client.role))
 
     async def close(self, reason=None):
         if self.closed:
             return
         self.closed = True
+        self.hub.sessions.pop(self.key, None)
         try:
-            asyncio.get_event_loop().remove_reader(self.port.fd)
+            asyncio.get_event_loop().remove_reader(self.channel.fd)
         except Exception:
             pass
-        self.port.close()
+        await asyncio.get_event_loop().run_in_executor(None, self.channel.close)
         if self.logfile:
             self.logfile.close()
-        self.hub.sessions.pop(self.device, None)
-        log.info("closed %s%s", self.device, (": " + reason) if reason else "")
+        log.info("closed %s%s", self.label, (": " + reason) if reason else "")
         for c in list(self.clients):
             if reason:
                 await self._safe_send(c, json.dumps({"type": "closed", "reason": reason}))
@@ -246,7 +287,8 @@ class Session(object):
 class Hub(object):
     def __init__(self, cfg):
         self.cfg = cfg
-        self.sessions = {}  # real device path -> Session
+        self.sessions = {}  # key -> Session (serial: real device path)
+        self.targets = TargetStore(os.path.join(cfg.state_dir, "targets.json"))
         self._lock = None
 
     @property
@@ -255,6 +297,9 @@ class Hub(object):
         if self._lock is None:
             self._lock = asyncio.Lock()
         return self._lock
+
+    def sessions_for_target(self, tid):
+        return [s for s in self.sessions.values() if s.target and s.target.get("id") == tid]
 
 
 # --------------------------------------------------------------------------
@@ -283,7 +328,129 @@ async def api_meta(request):
         "stop_bits": list(STOP_BITS), "flow_controls": list(FLOW_CONTROLS),
         "default_baud": cfg.default_baud,
         "allow_takeover": cfg.allow_takeover, "allow_view": cfg.allow_view,
+        "targets": cfg.enable_targets,
+        "net": cfg.enable_net,
+        "tools": {t: bool(shutil.which(t)) for t in ("ipmitool", "ssh", "telnet", "nmcli")},
     })
+
+
+def _json_error(msg, status=400):
+    return web.json_response({"error": msg}, status=status)
+
+
+async def _body(request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = None
+    return data if isinstance(data, dict) else {}
+
+
+async def api_targets(request):
+    hub = request.app["hub"]
+    if not hub.cfg.enable_targets:
+        return web.json_response({"targets": []})
+    out = []
+    for t in sorted(hub.targets.saved.values(), key=lambda x: (x.get("name") or "").lower()):
+        p = public(t)
+        p["sessions"] = [s.status() for s in hub.sessions_for_target(t["id"])]
+        out.append(p)
+    return web.json_response({"targets": out})
+
+
+async def api_target_save(request):
+    hub = request.app["hub"]
+    if not hub.cfg.enable_targets:
+        return _json_error("network targets are disabled", 403)
+    data = await _body(request)
+    try:
+        t = hub.targets.upsert(data, request.match_info.get("tid") or data.get("id"))
+    except TargetError as e:
+        return _json_error(str(e))
+    except OSError as e:
+        return _json_error("cannot save targets: %s" % e, 500)
+    user, ip = client_identity(request, hub.cfg)
+    log.info("%s@%s saved target %s (%s %s)", user, ip, t["name"], t["kind"], t["host"])
+    return web.json_response({"target": public(t)})
+
+
+async def api_target_delete(request):
+    hub = request.app["hub"]
+    try:
+        ok = hub.targets.delete(request.match_info["tid"])
+    except OSError as e:
+        return _json_error("cannot save targets: %s" % e, 500)
+    return web.json_response({"deleted": ok})
+
+
+async def api_connect(request):
+    """Ad-hoc connection from the 'Connect to' form. Returns a target id for
+    the terminal page; saves the target too if asked."""
+    hub = request.app["hub"]
+    if not hub.cfg.enable_targets:
+        return _json_error("network targets are disabled", 403)
+    data = await _body(request)
+    try:
+        t = hub.targets.upsert(data) if data.get("save") else hub.targets.add_temp(data)
+    except TargetError as e:
+        return _json_error(str(e))
+    except OSError as e:
+        return _json_error("cannot save targets: %s" % e, 500)
+    return web.json_response({"target": public(t)})
+
+
+async def api_target_ipmi(request):
+    hub = request.app["hub"]
+    t = hub.targets.get(request.match_info["tid"])
+    if not t or t["kind"] != "ipmi":
+        return _json_error("no such IPMI target", 404)
+    data = await _body(request)
+    op = request.match_info["op"]
+    if op == "power":
+        action = data.get("action", "status")
+        if action not in POWER_ACTIONS:
+            return _json_error("unknown power action")
+        args = ["chassis", "power", action]
+    elif op == "sol-deactivate":
+        args = ["sol", "deactivate"]
+    else:
+        return _json_error("unknown operation", 404)
+    rc, out = await ipmi_command(t, args, password=data.get("password") or None)
+    user, ip = client_identity(request, hub.cfg)
+    log.info("%s@%s ipmi %s %s -> %s", user, ip, t["host"], " ".join(args), rc)
+    return web.json_response({"ok": rc == 0, "output": out})
+
+
+async def api_net(request):
+    cfg = request.app["hub"].cfg
+    if not cfg.enable_net:
+        return _json_error("network helper is disabled", 403)
+    return web.json_response(await netctl.list_ifaces(cfg.net_ifaces))
+
+
+async def api_net_set(request):
+    cfg = request.app["hub"].cfg
+    if not cfg.enable_net:
+        return _json_error("network helper is disabled", 403)
+    data = await _body(request)
+    iface = request.match_info["iface"]
+    user, ip = client_identity(request, cfg)
+    try:
+        msg = await netctl.configure(iface, data.get("mode"), data.get("addresses"), cfg.net_ifaces)
+    except netctl.NetError as e:
+        return _json_error(str(e))
+    log.info("%s@%s set %s to %s %s", user, ip, iface, data.get("mode"), data.get("addresses") or "")
+    return web.json_response({"message": msg})
+
+
+async def api_net_scan(request):
+    cfg = request.app["hub"].cfg
+    if not cfg.enable_net:
+        return _json_error("network helper is disabled", 403)
+    try:
+        return web.json_response(await netctl.scan(request.match_info["iface"], cfg.net_ifaces))
+    except netctl.NetError as e:
+        return _json_error(str(e))
 
 
 async def ws_handler(request):
@@ -291,7 +458,6 @@ async def ws_handler(request):
     cfg = hub.cfg
     q = request.query
     user, ip = client_identity(request, cfg)
-    port_id = q.get("port", "")
     mode = q.get("mode", "control")  # control | view | takeover
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=1 << 20)
@@ -304,38 +470,59 @@ async def ws_handler(request):
         await ws.close()
         return ws
 
-    device = resolve_port(port_id, cfg.port_globs)
-    if not device:
-        return await fail("Unknown or disallowed port: %s" % port_id)
+    # Work out what to open: a session key plus a factory for a new Session.
+    if q.get("target"):
+        if not cfg.enable_targets:
+            return await fail("Network targets are disabled on this server.")
+        t = hub.targets.get(q["target"])
+        if not t:
+            return await fail("That saved connection no longer exists.")
+        key = session_key(t) or "conn:" + secrets.token_hex(6)
+        name = t.get("name") or t["host"]
 
-    client = None
+        def factory():
+            return Session(hub, key, name, make_channel(t, cfg.state_dir), target=t)
+        desc = "%s %s" % (t["kind"], t["host"])
+    else:
+        port_id = q.get("port", "")
+        device = resolve_port(port_id, cfg.port_globs)
+        if not device:
+            return await fail("Unknown or disallowed port: %s" % port_id)
+        key, name = device, os.path.basename(device)
+        try:
+            settings = SerialSettings(
+                baud=q.get("baud", cfg.default_baud),
+                data_bits=q.get("data_bits", 8), parity=q.get("parity", "none"),
+                stop_bits=q.get("stop_bits", 1), flow=q.get("flow", "none"))
+        except ValueError as e:
+            return await fail(str(e))
+
+        def factory():
+            return Session(hub, key, name,
+                           SerialChannel(device, settings, use_uucp_locks=cfg.uucp_locks),
+                           device=device, settings=settings)
+        desc = "%s (%s)" % (device, settings.short())
+
     async with hub.lock:
-        session = hub.sessions.get(device)
+        session = hub.sessions.get(key)
         if session is None:
             if mode == "view":
-                return await fail("Nobody has %s open, so there is nothing to watch." % port_id)
-            try:
-                settings = SerialSettings(
-                    baud=q.get("baud", cfg.default_baud),
-                    data_bits=q.get("data_bits", 8), parity=q.get("parity", "none"),
-                    stop_bits=q.get("stop_bits", 1), flow=q.get("flow", "none"))
-            except ValueError as e:
-                return await fail(str(e))
-            session = Session(hub, device, os.path.basename(device), settings)
+                return await fail("Nobody has %s open, so there is nothing to watch." % name)
+            session = factory()
             try:
                 session.open()
             except PortBusy as e:
                 return await fail(str(e), code="busy", session=None)
-            except (SerialError, OSError) as e:
+            except (SerialError, ChannelError, OSError) as e:
                 return await fail(str(e))
-            hub.sessions[device] = session
+            hub.sessions[key] = session
             client = Client(ws, user, ip, "control")
-            log.info("%s@%s opened %s (%s)", user, ip, device, settings.short())
+            log.info("%s@%s opened %s", user, ip, desc)
         else:
             ctl = session.controller
             if mode == "control" and ctl is not None:
                 return await fail(
-                    "%s is in use by %s from %s" % (session.port_id, ctl.user, ctl.ip),
+                    "%s is in use by %s from %s" % (session.label, ctl.user, ctl.ip),
                     code="busy", session=session.status(),
                     allow_view=cfg.allow_view, allow_takeover=cfg.allow_takeover)
             if mode == "view" and not cfg.allow_view:
@@ -348,9 +535,8 @@ async def ws_handler(request):
                     await session._safe_send(ctl, json.dumps({
                         "type": "notice",
                         "message": "%s (%s) took control. You are now watching read-only." % (user, ip)}))
-                    log.info("%s@%s took over %s from %s", user, ip, device, ctl.user)
-            role = "view" if mode == "view" else "control"
-            client = Client(ws, user, ip, role)
+                    log.info("%s@%s took over %s from %s", user, ip, session.label, ctl.user)
+            client = Client(ws, user, ip, "view" if mode == "view" else "control")
         await session.add(client)
 
     await session.broadcast_status("%s joined (%s)" % (user, client.role))
@@ -361,14 +547,15 @@ async def ws_handler(request):
                 if client.role == "control" and not session.closed:
                     try:
                         await session.write(msg.data)
-                    except (SerialError, OSError) as e:
+                    except (SerialError, ChannelError, OSError) as e:
                         await ws.send_str(json.dumps({"type": "error", "message": str(e)}))
             elif msg.type == WSMsgType.TEXT:
                 try:
                     cmd = json.loads(msg.data)
                 except ValueError:
                     continue
-                await handle_command(session, client, cmd)
+                if isinstance(cmd, dict):
+                    await handle_command(session, client, cmd)
             elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     finally:
@@ -378,7 +565,7 @@ async def ws_handler(request):
 
 async def handle_command(session, client, cmd):
     t = cmd.get("type")
-    ws = client.ws
+    ch = session.channel
 
     async def reply(**kw):
         await session._safe_send(client, json.dumps(kw))
@@ -402,30 +589,34 @@ async def handle_command(session, client, cmd):
             await session.broadcast_status("%s released control" % client.user)
         return
     if client.role != "control":
+        if t in ("resize", "get_lines"):
+            return
         return await reply(type="error", message="You are watching read-only. Take control first.")
     try:
         if t == "break":
             await session.send_break(cmd.get("ms", 300))
-            log.info("%s sent BREAK on %s", client.user, session.device)
+            log.info("%s sent BREAK on %s", client.user, session.label)
             await session.broadcast_status("%s sent BREAK" % client.user)
+        elif t == "resize":
+            ch.resize(cmd.get("cols", 80), cmd.get("rows", 24))
         elif t == "lines":
-            session.port.set_lines(dtr=cmd.get("dtr"), rts=cmd.get("rts"))
-            await reply(type="lines", **session.port.get_lines())
+            ch.set_lines(dtr=cmd.get("dtr"), rts=cmd.get("rts"))
+            await reply(type="lines", supported=True, **ch.get_lines())
         elif t == "get_lines":
             try:
-                await reply(type="lines", supported=True, **session.port.get_lines())
+                await reply(type="lines", supported=True, **ch.get_lines())
             except OSError:
-                # e.g. pseudo-terminals and some adapters without modem lines
+                # pseudo-terminals, network sessions, adapters without modem lines
                 await reply(type="lines", supported=False)
-        elif t == "settings":
+        elif t == "settings" and session.kind == "serial":
             s = SerialSettings(**{k: cmd[k] for k in
                                   ("baud", "data_bits", "parity", "stop_bits", "flow") if k in cmd})
-            session.port.apply(s)
+            ch.apply(s)
             session.settings = s
             await session.broadcast_status("%s changed settings to %s" % (client.user, s.short()))
     except (ValueError, TypeError) as e:
         await reply(type="error", message=str(e))
-    except (SerialError, OSError) as e:
+    except (SerialError, ChannelError, OSError) as e:
         await reply(type="error", message=str(e))
 
 
@@ -441,14 +632,24 @@ def make_app(cfg=None):
     cfg = cfg or Config()
     app = web.Application(middlewares=[no_cache])
     app["hub"] = Hub(cfg)
-    app.router.add_get("/api/meta", api_meta)
-    app.router.add_get("/api/ports", api_ports)
-    app.router.add_get("/ws", ws_handler)
+    r = app.router
+    r.add_get("/api/meta", api_meta)
+    r.add_get("/api/ports", api_ports)
+    r.add_get("/api/targets", api_targets)
+    r.add_post("/api/targets", api_target_save)
+    r.add_put("/api/targets/{tid}", api_target_save)
+    r.add_delete("/api/targets/{tid}", api_target_delete)
+    r.add_post("/api/targets/{tid}/{op}", api_target_ipmi)
+    r.add_post("/api/connect", api_connect)
+    r.add_get("/api/net", api_net)
+    r.add_post("/api/net/{iface}", api_net_set)
+    r.add_post("/api/net/{iface}/scan", api_net_scan)
+    r.add_get("/ws", ws_handler)
     if cfg.static_dir and os.path.isdir(cfg.static_dir):
         async def index(request):
             return web.FileResponse(os.path.join(cfg.static_dir, "index.html"))
-        app.router.add_get("/", index)
-        app.router.add_static("/", cfg.static_dir, show_index=False)
+        r.add_get("/", index)
+        r.add_static("/", cfg.static_dir, show_index=False)
 
     async def on_shutdown(app):
         for s in list(app["hub"].sessions.values()):
@@ -458,7 +659,7 @@ def make_app(cfg=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Web serial console backend")
+    ap = argparse.ArgumentParser(description="Web console server backend")
     ap.add_argument("--host")
     ap.add_argument("--port", type=int)
     ap.add_argument("--debug", action="store_true")
@@ -470,10 +671,9 @@ def main():
         cfg.host = args.host
     if args.port:
         cfg.port = args.port
-    log.info("webconsole %s listening on %s:%d, ports %s",
-             __version__, cfg.host, cfg.port, " ".join(cfg.port_globs))
-    web.run_app(make_app(cfg), host=cfg.host, port=cfg.port, print=None,
-                access_log=None)
+    log.info("webconsole %s listening on %s:%d, ports %s, state in %s",
+             __version__, cfg.host, cfg.port, " ".join(cfg.port_globs), cfg.state_dir)
+    web.run_app(make_app(cfg), host=cfg.host, port=cfg.port, print=None, access_log=None)
 
 
 if __name__ == "__main__":

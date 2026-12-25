@@ -1,0 +1,270 @@
+"""Network console targets: IPMI Serial-over-LAN, SSH and telnet.
+
+Saved targets live in a JSON file in the service's state directory, readable
+only by the service user (it can hold IPMI passwords). Ad-hoc connections are
+kept in memory only.
+"""
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import time
+
+from .channels import PtyChannel
+
+KINDS = ("ipmi", "ssh", "telnet")
+DEFAULT_PORTS = {"ipmi": 623, "ssh": 22, "telnet": 23}
+POWER_ACTIONS = ("status", "on", "off", "cycle", "reset", "soft")
+
+_HOST_RE = re.compile(r"^[A-Za-z0-9_.:\[\]%-]{1,253}$")
+_USER_RE = re.compile(r"^[A-Za-z0-9_.@\\-]{1,64}$")
+
+
+class TargetError(ValueError):
+    pass
+
+
+def _clean_host(h):
+    h = str(h or "").strip()
+    if not h or h.startswith("-") or not _HOST_RE.match(h):
+        raise TargetError("invalid host name or address")
+    return h
+
+
+def _clean_user(u, required=False):
+    u = str(u or "").strip()
+    if not u:
+        if required:
+            raise TargetError("user name is required")
+        return ""
+    if u.startswith("-") or not _USER_RE.match(u):
+        raise TargetError("invalid user name")
+    return u
+
+
+def normalize(data, existing=None):
+    """Validate a target dict from the browser. Keeps the stored password
+    when the browser sends none (it never receives stored passwords)."""
+    t = {}
+    kind = str(data.get("kind", "")).lower()
+    if kind not in KINDS:
+        raise TargetError("kind must be one of: " + ", ".join(KINDS))
+    t["kind"] = kind
+    t["host"] = _clean_host(data.get("host"))
+    try:
+        t["port"] = int(data.get("port") or DEFAULT_PORTS[kind])
+    except (TypeError, ValueError):
+        raise TargetError("invalid port")
+    if not 1 <= t["port"] <= 65535:
+        raise TargetError("invalid port")
+    t["user"] = _clean_user(data.get("user"), required=(kind == "ssh"))
+    t["name"] = str(data.get("name") or "").strip()[:80] or ("%s %s" % (kind.upper(), t["host"]))
+    if kind == "ipmi":
+        t["ipmi_iface"] = "lan" if data.get("ipmi_iface") == "lan" else "lanplus"
+        c = str(data.get("cipher", "")).strip()
+        if c and not (c.isdigit() and 0 <= int(c) <= 17):
+            raise TargetError("cipher suite must be 0-17")
+        t["cipher"] = c
+        pw = data.get("password")
+        if pw:
+            t["password"] = str(pw)
+        elif existing and existing.get("password") and not data.get("clear_password"):
+            t["password"] = existing["password"]
+    if kind == "ssh":
+        t["ignore_hostkey"] = bool(data.get("ignore_hostkey"))
+        t["legacy"] = bool(data.get("legacy"))
+    return t
+
+
+def public(t):
+    out = {k: v for k, v in t.items() if k != "password"}
+    out["has_password"] = bool(t.get("password"))
+    return out
+
+
+class TargetStore(object):
+    def __init__(self, path):
+        self.path = path
+        self.saved = {}
+        self.temp = {}  # id -> (target, created)
+        self.load()
+
+    def load(self):
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+            self.saved = {k: v for k, v in data.get("targets", {}).items() if v.get("kind") in KINDS}
+        except (OSError, ValueError):
+            self.saved = {}
+
+    def save(self):
+        d = os.path.dirname(self.path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        tmp = self.path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"targets": self.saved}, f, indent=2, sort_keys=True)
+        os.replace(tmp, self.path)
+
+    def get(self, tid):
+        if tid in self.saved:
+            return self.saved[tid]
+        if tid in self.temp:
+            return self.temp[tid][0]
+        return None
+
+    def upsert(self, data, tid=None):
+        existing = self.saved.get(tid) if tid else None
+        t = normalize(data, existing)
+        tid = tid if existing else secrets.token_hex(4)
+        t["id"] = tid
+        self.saved[tid] = t
+        self.save()
+        return t
+
+    def delete(self, tid):
+        if self.saved.pop(tid, None) is not None:
+            self.save()
+            return True
+        return False
+
+    def add_temp(self, data):
+        now = time.time()
+        for k, (_, created) in list(self.temp.items()):
+            if now - created > 12 * 3600:
+                del self.temp[k]
+        t = normalize(data)
+        t["id"] = "tmp-" + secrets.token_hex(4)
+        t["temporary"] = True
+        self.temp[t["id"]] = (t, now)
+        return t
+
+
+# --------------------------------------------------------------------------
+# Building the commands
+# --------------------------------------------------------------------------
+
+def child_env(state_dir, extra=None):
+    env = {
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": state_dir,
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def session_key(t):
+    """Sessions with the same key share one connection (and its lock).
+    A BMC allows only one SOL session, so IPMI is keyed by host; SSH and
+    telnet sessions are independent."""
+    if t["kind"] == "ipmi":
+        return "ipmi:%s" % t["host"]
+    return None
+
+
+def _ipmi_base(t, password=None):
+    argv = ["ipmitool", "-I", t.get("ipmi_iface", "lanplus"), "-H", t["host"],
+            "-p", str(t.get("port", 623))]
+    if t.get("user"):
+        argv += ["-U", t["user"]]
+    if t.get("cipher"):
+        argv += ["-C", str(t["cipher"])]
+    pw = password if password is not None else t.get("password")
+    extra = {}
+    if pw:
+        argv.append("-E")                # read password from IPMI_PASSWORD, not argv
+        extra["IPMI_PASSWORD"] = pw
+    return argv, extra
+
+
+_legacy_cache = {}
+
+
+def _ssh_supported(query):
+    if query not in _legacy_cache:
+        try:
+            out = subprocess.run(["ssh", "-Q", query], capture_output=True, text=True, timeout=5).stdout
+            _legacy_cache[query] = set(out.split())
+        except (OSError, subprocess.SubprocessError):
+            _legacy_cache[query] = set()
+    return _legacy_cache[query]
+
+
+def _legacy_opts():
+    """Re-enable old algorithms that ageing switches need, but only the ones
+    this ssh still knows (unknown names make ssh refuse to start)."""
+    want = {
+        "KexAlgorithms": ("kex", ["diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1",
+                                  "diffie-hellman-group1-sha1"]),
+        "HostKeyAlgorithms": ("key", ["ssh-rsa", "ssh-dss"]),
+        "PubkeyAcceptedAlgorithms": ("key", ["ssh-rsa"]),
+        "Ciphers": ("cipher", ["aes128-cbc", "aes256-cbc", "3des-cbc"]),
+    }
+    opts = []
+    for opt, (query, algs) in want.items():
+        ok = [a for a in algs if a in _ssh_supported(query)]
+        if ok:
+            opts += ["-o", "%s=+%s" % (opt, ",".join(ok))]
+    return opts
+
+
+def make_channel(t, state_dir):
+    kind = t["kind"]
+    if kind == "ipmi":
+        argv, extra = _ipmi_base(t)
+        if not t.get("password"):
+            argv.append("-a")            # ipmitool prompts for the password in the terminal
+        argv += ["sol", "activate"]
+
+        def brk(last):
+            # ipmitool escapes are only recognised at the start of a line
+            return [b"~B"] if last in (b"\r", b"\n") else [b"\r", b"~B"]
+        return PtyChannel("ipmi", argv, child_env(state_dir, extra), break_seq=brk, quit_seq=b"\r~.")
+    if kind == "ssh":
+        argv = ["ssh", "-p", str(t["port"]), "-o", "ServerAliveInterval=30",
+                "-o", "ConnectTimeout=15"]
+        if t.get("ignore_hostkey"):
+            argv += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                     "-o", "LogLevel=ERROR"]
+        else:
+            argv += ["-o", "StrictHostKeyChecking=accept-new",
+                     "-o", "UserKnownHostsFile=%s" % os.path.join(state_dir, "known_hosts")]
+        if t.get("legacy"):
+            argv += _legacy_opts()
+        argv += ["-l", t["user"], "--", t["host"]]
+        return PtyChannel("ssh", argv, child_env(state_dir))
+    if kind == "telnet":
+        argv = ["telnet", t["host"], str(t["port"])]
+
+        def brk(last):
+            return [b"\x1d", b"send brk\r"]   # Ctrl-] enters telnet's command mode
+        return PtyChannel("telnet", argv, child_env(state_dir), break_seq=brk, quit_seq=b"\x1dquit\r")
+    raise TargetError("unknown kind")
+
+
+async def ipmi_command(t, args, password=None, timeout=20):
+    """Run a one-shot ipmitool command, e.g. ["chassis", "power", "status"]."""
+    if not shutil.which("ipmitool"):
+        return 127, "ipmitool is not installed on the console server"
+    argv, extra = _ipmi_base(t, password)
+    if "-E" not in argv:
+        return 1, "No password saved for this BMC. Enter it and try again."
+    env = child_env(os.environ.get("HOME", "/tmp"), extra)
+    proc = await asyncio.create_subprocess_exec(
+        *(argv + list(args)), stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 124, "ipmitool timed out talking to %s" % t["host"]
+    return proc.returncode, out.decode("utf-8", "replace").strip()

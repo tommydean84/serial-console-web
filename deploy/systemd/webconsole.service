@@ -1,5 +1,5 @@
 [Unit]
-Description=Web serial console backend
+Description=Web console server backend (serial, IPMI SOL, SSH)
 Documentation=file:///opt/webconsole/README.md
 After=network.target
 
@@ -10,11 +10,14 @@ Group=webconsole
 SupplementaryGroups=dialout
 EnvironmentFile=-/etc/webconsole/webconsole.env
 WorkingDirectory=/opt/webconsole
+# ssh keeps known_hosts here; saved connections live in targets.json
+Environment=HOME=/var/lib/webconsole
 ExecStart=/opt/webconsole/venv/bin/python -m webconsole
 Restart=on-failure
 RestartSec=2
 
-# Hardening. The service only needs the serial devices and its log dir.
+# Hardening. The service only needs the serial devices, pseudo-terminals,
+# its state/log dirs and the network.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -22,7 +25,7 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 LockPersonality=yes
 StateDirectory=webconsole
@@ -34,6 +37,10 @@ ReadWritePaths=-/run/lock -/var/lock
 DevicePolicy=closed
 DeviceAllow=char-ttyUSB rw
 DeviceAllow=char-ttyACM rw
+# Pseudo-terminals for IPMI SOL / ssh / telnet sessions
+DeviceAllow=/dev/ptmx rw
+DeviceAllow=/dev/tty rw
+DeviceAllow=char-pts rw
 
 [Install]
 WantedBy=multi-user.target

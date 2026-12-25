@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Serial Console</title>
+<title>Console Server</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="index">
 <header>
-  <h1>Serial Console <span id="hostname" class="muted"></span></h1>
-  <div class="who" id="who"></div>
+  <h1>Console Server <span id="hostname" class="muted"></span></h1>
+  <nav class="who"><a href="net.html" id="net-link" hidden>Copper ports</a> <span id="who"></span></nav>
 </header>
 
 <main>
@@ -53,9 +53,51 @@
     </div>
     <div id="ports"><p class="muted">Loading…</p></div>
   </section>
+  <section class="panel" id="targets-panel" hidden>
+    <div class="panel-head">
+      <h2>Network consoles <span class="muted">IPMI Serial-over-LAN, SSH, telnet</span></h2>
+      <button id="new-target" class="secondary">New connection</button>
+    </div>
+    <form id="target-form" class="target-form" hidden autocomplete="off">
+      <input type="hidden" name="id">
+      <div class="form-row">
+        <label>Type
+          <select name="kind">
+            <option value="ipmi">IPMI SOL (BMC console)</option>
+            <option value="ssh">SSH</option>
+            <option value="telnet">Telnet</option>
+          </select>
+        </label>
+        <label>Host / IP <input name="host" required placeholder="10.0.0.120" size="18"></label>
+        <label>Port <input name="port" type="number" min="1" max="65535" placeholder="623" style="width:6em"></label>
+        <label>User <input name="user" placeholder="ADMIN" size="12" autocomplete="off"></label>
+        <label data-kind="ipmi">Password <input name="password" type="password" size="12" autocomplete="new-password" placeholder="ask each time"></label>
+        <label>Name <input name="name" placeholder="optional label" size="18"></label>
+      </div>
+      <div class="form-row form-opts">
+        <label data-kind="ipmi">Interface
+          <select name="ipmi_iface"><option value="lanplus">lanplus (IPMI 2.0)</option><option value="lan">lan (IPMI 1.5)</option></select>
+        </label>
+        <label data-kind="ipmi">Cipher suite <input name="cipher" placeholder="auto" style="width:5em" title="Try 3 or 17 if the BMC refuses to connect"></label>
+        <label class="tb-check" data-kind="ssh"><input type="checkbox" name="ignore_hostkey"> Ignore host key changes</label>
+        <label class="tb-check" data-kind="ssh"><input type="checkbox" name="legacy"> Allow old algorithms (old switches)</label>
+      </div>
+      <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work. Leave it empty to type it in the terminal each time.</p>
+      <p class="hint" data-kind="ssh">SSH asks for the password in the terminal; nothing is stored. Connections are made from this box.</p>
+      <div class="form-actions">
+        <button type="submit" data-act="connect">Connect</button>
+        <button type="submit" data-act="saveconnect" class="secondary">Save &amp; connect</button>
+        <button type="submit" data-act="save" class="secondary">Save</button>
+        <button type="button" id="target-cancel" class="secondary">Cancel</button>
+        <span id="target-form-msg" class="error"></span>
+      </div>
+    </form>
+    <div id="targets"><p class="muted">No saved connections yet.</p></div>
+  </section>
 </main>
 
 <footer class="muted" id="footer"></footer>
 <script src="app.js"></script>
+<script src="targets.js"></script>
 </body>
 </html>

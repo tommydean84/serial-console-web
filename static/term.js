@@ -3,7 +3,8 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var params = new URLSearchParams(location.search);
-  var portId = params.get("port");
+  var targetId = params.get("target");
+  var portId = params.get("port") || (targetId ? "connection" : null);
   var mode = params.get("mode") || "control";
   var OPTS = "webconsole.termopts";
   var MAX_TRANSCRIPT = 5 * 1024 * 1024;
@@ -35,11 +36,15 @@
   var fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($("terminal"));
+  function refit() {
+    try { fit.fit(); } catch (e) {}
+    sendJSON({ type: "resize", cols: term.cols, rows: term.rows });
+  }
   fit.fit();
-  window.addEventListener("resize", function () { fit.fit(); });
+  window.addEventListener("resize", refit);
   term.focus();
 
-  document.title = portId + " · serial";
+  document.title = portId + " · console";
   $("title").textContent = portId || "(no port)";
 
   function sendBytes(bytes) {
@@ -131,8 +136,17 @@
     b.hidden = !myRole;
     b.textContent = ctl ? "Release control" : "Take control";
     if (session) {
+      portId = session.port;
       $("title").textContent = portId + "  " + session.summary;
       document.title = (ctl ? "" : "[view] ") + portId + " · " + session.summary;
+      var brk = session.supports_break, serial = session.kind === "serial";
+      $("btn-break").hidden = !brk;
+      $("break-ms").hidden = !serial;
+      $("btn-altbreak").hidden = !serial;
+      if (!session.supports_lines) $("lines-group").hidden = true;
+      $("power-group").hidden = session.kind !== "ipmi";
+      if (session.kind === "ipmi") $("btn-break").title = "Send BREAK over SOL (ipmitool ~B)";
+      if (session.kind === "telnet") $("btn-break").title = "Send a telnet BREAK";
     }
   }
 
@@ -191,7 +205,7 @@
         if (firstStatus) {
           term.writeln("\x1b[2m--- " + portId + " (" + session.device + ") " + session.summary + " · " +
             (myRole === "control" ? "connected" : "watching read-only") + " ---\x1b[0m");
-          if (myRole === "control") sendJSON({ type: "get_lines" });
+          if (myRole === "control") { sendJSON({ type: "get_lines" }); refit(); }
         }
         break;
       case "busy":
@@ -260,13 +274,39 @@
   $("opt-enter").addEventListener("change", function () { opts.enter = this.value; saveOpts(); });
   $("opt-bs").addEventListener("change", function () { opts.bs = this.value; saveOpts(); });
   $("opt-font").addEventListener("change", function () {
-    opts.font = parseInt(this.value, 10); term.options.fontSize = opts.font; fit.fit(); saveOpts();
+    opts.font = parseInt(this.value, 10); term.options.fontSize = opts.font; refit(); saveOpts();
   });
   $("opt-confirm-break").addEventListener("change", function () { opts.confirmBreak = this.checked; saveOpts(); });
   $("opt-timestamps").addEventListener("change", function () { opts.timestamps = this.checked; saveOpts(); });
 
   window.addEventListener("beforeunload", function (e) {
     if (ws && ws.readyState === 1 && myRole === "control") { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // IPMI power menu (only shown for IPMI SOL sessions)
+  $("power-group").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-power]");
+    if (!b || !session || !session.target_id) return;
+    var action = b.getAttribute("data-power");
+    $("power-menu").open = false;
+    if (action !== "status" && action !== "on" &&
+        !confirm("Power " + action + " " + portId + "?\n\nThis affects the real machine.")) return;
+    var body = { action: action };
+    var go = function () {
+      flash("Power " + action + "\u2026", true);
+      fetch("api/targets/" + encodeURIComponent(session.target_id) + "/power", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (!d.ok && /No password saved/.test(d.output || "") && !body.password) {
+          var p = prompt("BMC password (not saved):");
+          if (p) { body.password = p; return go(); }
+        }
+        flash(d.output || d.error || (d.ok ? "Done" : "Failed"), false, d.ok ? "" : "error");
+      }).catch(function (e) { flash(e.message, false, "error"); });
+    };
+    go();
+    term.focus();
   });
 
   if (!portId) { flash("No port given.", true, "error"); return; }

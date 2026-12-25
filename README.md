@@ -1,8 +1,8 @@
 # serial-console-web
 
-A browser front end for USB serial adapters. Plug adapters into a small Linux box
-on the lab network, browse to it, pick a port and settings, and each connection
-opens as a full terminal in its own browser tab.
+A browser front end for USB serial adapters, BMC consoles and SSH. Plug adapters
+(and a cable to a BMC) into a small Linux box on the lab network, browse to it, pick
+a port or device, and each connection opens as a full terminal in its own browser tab.
 
 Built for testing data-center gear: switches, routers, PDUs and Sun SPARC servers
 (including sending a real serial **BREAK** to get to the OBP `ok` prompt).
@@ -22,11 +22,17 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
 * Recent output is replayed when someone joins or reconnects, and every session can be
   logged to `/var/log/webconsole`
 * Unplugging an adapter closes the session cleanly and tells the browser
+* **Network consoles:** IPMI Serial-over-LAN (with power on/off/cycle/reset), SSH and
+  telnet sessions run from the box and open in the same terminal tabs and tiled view
+* **Copper ports page:** turn a spare Ethernet port into a DHCP server or give it a
+  static address on a BMC's factory subnet, then **Find BMCs** (IPMI discovery on UDP 623)
 
 ```
  browser ──HTTPS + basic auth──▶ lighttpd :443 ──┬── static UI (/opt/webconsole/static)
                                                  └── /api, /ws ──▶ Python backend 127.0.0.1:8080
-                                                                    └── /dev/ttyUSB0, ttyUSB1, …
+                                                                    ├── /dev/ttyUSB0, ttyUSB1, …
+                                                                    ├── ipmitool sol / ssh / telnet
+                                                                    └── nmcli (spare copper ports)
 ```
 
 ## Should I use ser2net?
@@ -139,6 +145,81 @@ Every pane has a **Sync** box. Two ways to send the same thing to all Sync panes
 
 BREAK is never broadcast; it's always per pane.
 
+## Network consoles: IPMI, SSH, telnet
+
+The start page has a **Network consoles** section. **New connection** asks for the
+type, host and user, and then:
+
+* **Connect** opens it once without saving. **Save** / **Save & connect** keep it in the list.
+* **IPMI SOL** runs `ipmitool -I lanplus ... sol activate` on the box. The BMC's
+  serial console appears in a terminal tab; **Send BREAK** sends `~B` over SOL.
+  A BMC allows one SOL session at a
+  time, so IPMI targets use the same lock / watch / take-over rules as serial ports.
+  * **Power** (in the list and the terminal toolbar): status, on, soft off, hard off,
+    cycle, reset. Hard actions ask first.
+  * **Clear stuck SOL session** runs `sol deactivate` when the BMC says SOL is already
+    in use (someone's laptop went to sleep mid-session, etc.).
+  * The password is optional. Saved passwords live in `/var/lib/webconsole/targets.json`,
+    readable only by the service user, and are never sent back to the browser. Without
+    a saved password, ipmitool asks in the terminal and the power buttons ask in a popup.
+  * If a BMC refuses to connect, try **Cipher suite** 3 or 17, or **Interface** `lan`
+    for very old IPMI 1.5 BMCs.
+* **SSH** asks for the password in the terminal, so nothing is stored. Known host keys
+  are kept per box; tick **Ignore host key changes** for gear that gets re-imaged
+  often, and **Allow old algorithms** for old switches that only speak SHA-1 / CBC.
+  On AlmaLinux the system crypto policy can still block those; if so, run
+  `update-crypto-policies --set DEFAULT:SHA1` on the box.
+* **Telnet** for older terminal servers and switches. BREAK sends telnet's `send brk`.
+
+Tick saved connections together with serial ports and use **Open selected together**
+to get them all in one tiled tab, with broadcast typing.
+
+### BMC web interfaces (iDRAC, iLO, XClarity, ILOM)
+
+These aren't proxied through this app, because BMC web UIs and their HTML5 remote
+consoles break in subtle ways behind a reverse proxy. Use an SSH SOCKS proxy through
+the box instead, which works for any web UI and remote console:
+
+```bash
+ssh -D 1080 you@consolebox        # from your laptop, leave it running
+```
+
+Then start a browser that uses it, e.g. a separate Chrome profile:
+
+```bash
+google-chrome --user-data-dir=$HOME/.bmc-browser --proxy-server="socks5://localhost:1080"
+```
+
+and browse to `https://<bmc-ip>/`. Everything the BMC page loads goes through the box.
+On Windows, PuTTY's Connection > SSH > Tunnels (dynamic port 1080) does the same.
+Old Java-only KVM viewers are the exception; for those a remote desktop on a machine
+with Java is still the easiest route.
+
+## Copper ports: reaching a BMC on a direct cable
+
+**Copper ports** (top right of the start page) lists the box's wired Ethernet ports.
+The port with the default route, which is how you reach the box, is shown but never
+changed. For each spare port pick a mode and press **Apply**:
+
+| Mode | Use it when | What it does |
+|---|---|---|
+| DHCP server | The BMC is set to DHCP (iLO, Supermicro and most others by default) | NetworkManager "shared" mode: the port gets e.g. 192.168.100.1/24 and hands out addresses. Leases are listed on the page |
+| Static IP | The BMC has a fixed address, e.g. iDRAC 192.168.0.120 | Puts the port on that subnet (e.g. `192.168.0.1/24`). Several addresses can be listed |
+| DHCP client | The port goes into a management switch with its own DHCP | Ordinary DHCP, never used as the default route |
+| Off | | Disconnects the port |
+
+**Find BMCs** sends an IPMI presence ping (RMCP, UDP 623) to every address on the
+port's subnet and lists the ones that answer, plus anything else seen on the wire.
+Each result has **Add IPMI** / **SSH** buttons that fill in the New connection form.
+
+This needs NetworkManager (standard on AlmaLinux). The installer adds a polkit rule
+(`/etc/polkit-1/rules.d/50-webconsole-networkmanager.rules`) that lets the
+`webconsole` service user manage NetworkManager connections; the backend itself stays
+unprivileged. Each spare port gets a profile named `webconsole-<port>`, so
+`nmcli connection delete webconsole-enp2s0` undoes it by hand. To restrict which ports
+the page may touch, set `WEBCONSOLE_NET_IFACES` in the settings. On Debian without
+NetworkManager the page is read-only.
+
 ## Port locking: how collisions are prevented
 
 When someone opens a port the backend:
@@ -201,7 +282,14 @@ console-server access.
   prompts (not usually, since devices don't echo them, but some do). Disable
   `WEBCONSOLE_LOG_DIR` if that matters, or rotate and restrict them.
 * The systemd unit runs the backend as an unprivileged user with a read-only
-  filesystem and access to serial devices only.
+  filesystem and access to serial devices and pseudo-terminals only.
+* **Saved BMC passwords** are stored in plain text in `/var/lib/webconsole/targets.json`
+  (mode 600, owned by the service user), because ipmitool needs them. Leave the password
+  empty if that's not acceptable; you'll be asked each time instead.
+* SSH and IPMI connections are made **from the box**, so anyone with a web login can
+  reach whatever the box can reach. The polkit rule lets the service reconfigure spare
+  Ethernet ports (never the uplink). Turn either off with `WEBCONSOLE_ENABLE_TARGETS=no`
+  or `WEBCONSOLE_ENABLE_NET=no`.
 
 ## Troubleshooting
 
@@ -213,6 +301,10 @@ console-server access.
 | Page loads, terminal says "connection lost" | `journalctl -u webconsole -e`; on AlmaLinux check `getsebool httpd_can_network_connect` is `on` |
 | Garbage characters | Baud/parity mismatch. Try 9600 8N1, then 115200 8N1 |
 | BREAK does nothing | Try 1 s or 2 s. Some cheap adapters don't support BREAK; FTDI ones do |
+| IPMI: "Error: Unable to establish IPMI v2 / RMCP+ session" | Wrong user/password, or try Cipher suite 3 or 17. Check the BMC has IPMI over LAN enabled (often off by default on newer iDRAC/iLO) |
+| IPMI: "SOL payload already active" | Use Power > Clear stuck SOL session, then open the console again |
+| SSH: "no matching key exchange method" | Tick Allow old algorithms; on AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1` |
+| Copper ports page is read-only | NetworkManager isn't installed or the polkit rule is missing; rerun `install.sh` |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
 
@@ -230,11 +322,13 @@ venv/bin/python tests/smoke_test.py      # end-to-end test with a virtual serial
 Layout:
 
 ```
-webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK
-static/            Web UI. index.html = port list, term.html = one terminal,
-                   multi.html = tiled consoles with broadcast
+webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK;
+                   channels.py = serial + pseudo-terminal sessions; targets.py = IPMI/SSH/telnet;
+                   netctl.py = copper port helper (nmcli, RMCP discovery)
+static/            Web UI. index.html = port list + network consoles, term.html = one
+                   terminal, multi.html = tiled consoles with broadcast, net.html = copper ports
 static/vendor/     xterm.js 6.0 + fit addon (MIT), bundled for offline use
-deploy/            lighttpd config, systemd unit, default settings
+deploy/            lighttpd config, systemd unit, polkit rule, default settings
 bin/               webconsole-passwd helper
 install.sh         installer for Debian/Ubuntu and AlmaLinux/Rocky
 ```

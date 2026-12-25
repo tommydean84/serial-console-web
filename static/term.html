@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Serial terminal</title>
+<title>Console</title>
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -28,6 +28,20 @@
   <span class="tb-group" id="lines-group">
     <label class="tb-check" title="DTR line"><input type="checkbox" id="dtr" checked> DTR</label>
     <label class="tb-check" title="RTS line"><input type="checkbox" id="rts" checked> RTS</label>
+  </span>
+
+  <span class="tb-group" id="power-group" hidden>
+    <details id="power-menu" class="power-menu">
+      <summary class="btn secondary">Power</summary>
+      <div class="menu">
+        <button data-power="status" class="secondary">Status</button>
+        <button data-power="on" class="secondary">Power on</button>
+        <button data-power="soft" class="secondary">Soft off (ACPI)</button>
+        <button data-power="off" class="danger">Power off (hard)</button>
+        <button data-power="cycle" class="danger">Power cycle</button>
+        <button data-power="reset" class="danger">Reset</button>
+      </div>
+    </details>
   </span>
 
   <span class="tb-group">

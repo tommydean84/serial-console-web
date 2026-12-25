@@ -1,0 +1,7 @@
+// Let the webconsole service set up spare Ethernet ports (Copper ports page).
+polkit.addRule(function(action, subject) {
+    if (subject.user == "webconsole" &&
+        action.id.indexOf("org.freedesktop.NetworkManager.") == 0) {
+        return polkit.Result.YES;
+    }
+});

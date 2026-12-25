@@ -84,7 +84,27 @@ async def run():
     os.close(fd)
 
 
+def pty_channel_check():
+    """IPMI/SSH/telnet sessions run in a pseudo-terminal; check that layer with cat."""
+    import select
+    sys.path.insert(0, ROOT)
+    from webconsole.channels import PtyChannel
+    ch = PtyChannel("test", ["cat"], {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "xterm"})
+    ch.open()
+    ch.resize(132, 40)
+    ch.write(b"hello\n")
+    out, end = b"", time.time() + 3
+    while b"hello" not in out and time.time() < end:
+        if select.select([ch.fd], [], [], 0.2)[0]:
+            out += os.read(ch.fd, 1024)
+    assert b"hello" in out, out
+    ch.close()
+    assert ch.status is not None, "child was not reaped"
+    print("ok   pseudo-terminal channel (used for IPMI SOL / ssh / telnet)")
+
+
 def main():
+    pty_channel_check()
     socat = subprocess.Popen(["socat", "pty,raw,echo=0,link=" + A, "pty,raw,echo=0,link=" + B])
     env = dict(os.environ, WEBCONSOLE_PORT_GLOBS=A, WEBCONSOLE_PORT=str(PORT), WEBCONSOLE_LOG_DIR="")
     srv = subprocess.Popen([sys.executable, "-m", "webconsole"], cwd=ROOT, env=env)

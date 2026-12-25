@@ -58,7 +58,7 @@
     this.term.loadAddon(this.fit);
     this.term.open(this.q(".pane-term"));
     if (window.ResizeObserver) {
-      new ResizeObserver(function () { try { self.fit.fit(); } catch (e) {} }).observe(this.q(".pane-term"));
+      new ResizeObserver(function () { self.refit(); }).observe(this.q(".pane-term"));
     }
 
     this.term.onData(function (data) {
@@ -99,6 +99,10 @@
     };
   }
 
+  Pane.prototype.refit = function () {
+    try { this.fit.fit(); } catch (e) {}
+    this.json({ type: "resize", cols: this.term.cols, rows: this.term.rows });
+  };
   Pane.prototype.synced = function () { return this.q(".pane-sync input").checked; };
   Pane.prototype.setSync = function (on) {
     this.q(".pane-sync input").checked = on;
@@ -119,7 +123,10 @@
     var b = this.q(".pane-control");
     b.hidden = !this.role;
     b.textContent = ctl ? "Release" : "Take control";
-    if (this.session) this.q(".pane-title").textContent = this.portId + "  " + this.session.summary;
+    if (this.session) {
+      this.q(".pane-title").textContent = this.session.port + "  " + this.session.summary;
+      this.q(".pane-break").hidden = !this.session.supports_break;
+    }
     this.el.classList.toggle("readonly", !!this.role && !ctl);
     updateCounts();
   };
@@ -138,7 +145,8 @@
     this.setConn("connecting");
     var p = new URLSearchParams(params);
     p.delete("ports");
-    p.set("port", this.portId);
+    if (this.portId.indexOf("t:") === 0) p.set("target", this.portId.slice(2));
+    else p.set("port", this.portId);
     p.set("mode", this.mode);
     var base = location.pathname.replace(/[^\/]*$/, "");
     var ws = this.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "ws?" + p.toString());
@@ -174,7 +182,8 @@
         this.mode = this.role;
         this.update();
         if (first) {
-          this.term.writeln("\x1b[2m--- " + this.portId + " " + m.session.summary + " · " +
+          this.refit();
+          this.term.writeln("\x1b[2m--- " + m.session.port + " " + m.session.summary + " · " +
             (this.role === "control" ? "connected" : "watching read-only") + " ---\x1b[0m");
           this.msg(null);
         } else if (m.note) {
@@ -274,7 +283,7 @@
     g.style.gridAutoRows = opts.layout === "rows" ? "minmax(260px, 1fr)" : "minmax(180px, 1fr)";
     setTimeout(fitAll, 30);
   }
-  function fitAll() { panes.forEach(function (p) { try { p.fit.fit(); } catch (e) {} }); }
+  function fitAll() { panes.forEach(function (p) { p.refit(); }); }
 
   // ------------------------------------------------------------------ wiring
   $("opt-enter").value = opts.enter;
@@ -312,7 +321,7 @@
     return;
   }
   $("title").textContent = portIds.length + " consoles";
-  document.title = portIds.join(", ") + " · serial";
+  document.title = portIds.length + " consoles";
   portIds.forEach(function (id) { panes.push(new Pane(id)); });
   applyLayout();
   panes.forEach(function (p) { p.connect(params.get("mode") || "control"); });

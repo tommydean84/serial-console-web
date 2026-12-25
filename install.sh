@@ -19,6 +19,11 @@ if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
     apt-get install -y -q lighttpd python3 python3-venv openssl
+    # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the copper port page
+    apt-get install -y -q ipmitool openssh-client iproute2
+    apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
+    # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
+    if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
     # Debian 11+ ships mod_openssl as a separate package
     apt-get install -y -q lighttpd-mod-openssl 2>/dev/null || true
     LIGHTTPD_USER=www-data
@@ -35,6 +40,10 @@ elif command -v dnf >/dev/null; then
     fi
     # EL packages use an underscore; lighttpd-filesystem owns /var/log/lighttpd
     dnf install -y lighttpd-mod_openssl lighttpd-filesystem
+    dnf install -y ipmitool openssh-clients telnet iproute
+    # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
+    # does not enable the standalone dnsmasq service.
+    if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi
     dnf install -y policycoreutils-python-utils 2>/dev/null || true
     LIGHTTPD_USER=lighttpd
 else
@@ -129,6 +138,23 @@ TMPF
 systemd-tmpfiles --create /etc/tmpfiles.d/webconsole-lighttpd.conf
 command -v restorecon >/dev/null && restorecon -R /var/log/lighttpd /var/cache/lighttpd 2>/dev/null || true
 lighttpd -tt -f /etc/lighttpd/lighttpd.conf
+
+# ---------------------------------------------------------------- copper port helper
+# Let the unprivileged service user manage NetworkManager connections (used
+# only for the spare ports; the backend refuses to touch the default-route port).
+if command -v nmcli >/dev/null; then
+    say "Allowing the webconsole service to configure spare network ports"
+    if [ -d /etc/polkit-1/rules.d ] || [ -d /usr/share/polkit-1/rules.d ]; then
+        mkdir -p /etc/polkit-1/rules.d
+        install -m 0644 "$SRC/deploy/polkit/50-webconsole-networkmanager.rules" /etc/polkit-1/rules.d/
+    fi
+    if [ -d /etc/polkit-1/localauthority ]; then   # older polkit (Debian 11)
+        mkdir -p /etc/polkit-1/localauthority/50-local.d
+        install -m 0644 "$SRC/deploy/polkit/50-webconsole-networkmanager.pkla" /etc/polkit-1/localauthority/50-local.d/
+    fi
+else
+    echo "NetworkManager not found: the Copper ports page will be read-only."
+fi
 
 # ---------------------------------------------------------------- SELinux / firewall (RHEL family)
 if command -v getenforce >/dev/null && [ "$(getenforce)" != "Disabled" ]; then

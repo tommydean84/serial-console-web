@@ -1,0 +1,246 @@
+// Network consoles on the start page: saved IPMI / SSH / telnet targets.
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var DEFAULT_PORT = { ipmi: 623, ssh: 22, telnet: 23 };
+  var KIND_LABEL = { ipmi: "IPMI", ssh: "SSH", telnet: "Telnet" };
+  var targets = [];
+  var results = {};   // target id -> {text, ok} from the last power/SOL action
+
+  function WC() { return window.WC; }
+  function esc(s) { return WC().esc(s); }
+
+  function api(method, path, body) {
+    return fetch(path, {
+      method: method, credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+        return d;
+      });
+    });
+  }
+
+  function openTerminal(id, mode) {
+    var p = new URLSearchParams({ target: id });
+    if (mode && mode !== "control") p.set("mode", mode);
+    window.open("term.html?" + p.toString(), "webconsole-t-" + id + (mode === "view" ? "-view" : ""));
+    setTimeout(refresh, 1000);
+  }
+
+  // ------------------------------------------------------------- list
+  function render() {
+    var box = $("targets");
+    if (!targets.length) {
+      box.innerHTML = '<p class="muted">No saved connections yet. Use \u201cNew connection\u201d to add a BMC or SSH host.</p>';
+      return;
+    }
+    var meta = WC().meta;
+    box.innerHTML = targets.map(function (t) {
+      var addr = (t.user ? t.user + "@" : "") + t.host + (t.port !== DEFAULT_PORT[t.kind] ? ":" + t.port : "");
+      var sessions = t.sessions || [];
+      var state, actions = "";
+      var busy = sessions.filter(function (s) { return s.controller; })[0];
+      if (t.kind === "ipmi" && busy) {
+        state = '<span class="badge busy">In use</span> by <b>' + esc(busy.controller.user) + "</b> from " +
+          esc(busy.controller.ip) + " for " + WC().ago(busy.controller.since);
+        actions += (meta.allow_view ? '<button data-act="view" class="secondary">Watch</button>' : "") +
+          (meta.allow_takeover ? '<button data-act="takeover" class="danger">Take over</button>' : "");
+      } else if (sessions.length) {
+        state = '<span class="badge busy">' + sessions.length + " open</span> " + sessions.map(function (s) {
+          return s.controller ? esc(s.controller.user) : "";
+        }).filter(Boolean).join(", ");
+        actions += '<button data-act="open">' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
+      } else {
+        state = "";
+        actions += '<button data-act="open">' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
+      }
+      if (t.kind === "ipmi") {
+        actions += '<details class="power-menu"><summary class="btn secondary">Power</summary><div class="menu">' +
+          '<button data-act="power" data-arg="status" class="secondary">Status</button>' +
+          '<button data-act="power" data-arg="on" class="secondary">Power on</button>' +
+          '<button data-act="power" data-arg="soft" class="secondary">Soft off (ACPI)</button>' +
+          '<button data-act="power" data-arg="off" class="danger">Power off (hard)</button>' +
+          '<button data-act="power" data-arg="cycle" class="danger">Power cycle</button>' +
+          '<button data-act="power" data-arg="reset" class="danger">Reset</button>' +
+          '<hr><button data-act="sol-deactivate" class="secondary" title="Use when the BMC says SOL is already active">Clear stuck SOL session</button>' +
+          "</div></details>";
+      }
+      actions += '<button data-act="edit" class="secondary" title="Edit">Edit</button>' +
+        '<button data-act="delete" class="secondary" title="Delete">\u2715</button>';
+      var res = results[t.id];
+      var key = "t:" + t.id;
+      return '<div class="port target" data-id="' + esc(t.id) + '">' +
+        '<div class="port-main">' +
+          '<div class="port-title"><input type="checkbox" class="port-select" value="' + esc(key) + '"' +
+            (WC().selected[key] ? " checked" : "") + ' title="Select for Open selected together"> ' +
+            '<span class="badge kind-' + t.kind + '">' + KIND_LABEL[t.kind] + "</span> " + esc(t.name) +
+            " <code>" + esc(addr) + "</code></div>" +
+          (state ? '<div class="port-state">' + state + "</div>" : "") +
+          (res ? '<div class="port-state ' + (res.ok ? "" : "error") + '"><code>' + esc(res.text) + "</code></div>" : "") +
+        "</div>" +
+        '<div class="port-actions">' + actions + "</div>" +
+      "</div>";
+    }).join("");
+  }
+
+  function refresh() {
+    api("GET", "api/targets").then(function (d) {
+      targets = d.targets || [];
+      var present = {};
+      targets.forEach(function (t) { present["t:" + t.id] = true; });
+      Object.keys(WC().selected).forEach(function (k) { if (k.indexOf("t:") === 0 && !present[k]) delete WC().selected[k]; });
+      WC().updateMulti();
+      // don't redraw while a power menu is open
+      if (!document.querySelector("#targets details[open]")) render();
+    }).catch(function (e) {
+      $("targets").innerHTML = '<p class="error">' + esc(e.message) + "</p>";
+    });
+  }
+
+  function ipmiAction(t, op, arg) {
+    var body = op === "power" ? { action: arg } : {};
+    var run = function (pw) {
+      if (pw) body.password = pw;
+      results[t.id] = { text: "Working\u2026", ok: true };
+      render();
+      return api("POST", "api/targets/" + encodeURIComponent(t.id) + "/" + op, body).then(function (d) {
+        if (!d.ok && /No password saved/.test(d.output) && !pw) {
+          var p = prompt("Password for " + (t.user || "the BMC") + " on " + t.host + " (not saved):");
+          if (p) return run(p);
+        }
+        results[t.id] = { text: d.output || (d.ok ? "Done" : "Failed"), ok: d.ok };
+        render();
+      }).catch(function (e) { results[t.id] = { text: e.message, ok: false }; render(); });
+    };
+    run(null);
+  }
+
+  $("targets").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-act]");
+    if (!b) return;
+    var row = b.closest(".target");
+    var t = targets.filter(function (x) { return x.id === row.getAttribute("data-id"); })[0];
+    if (!t) return;
+    var act = b.getAttribute("data-act"), arg = b.getAttribute("data-arg");
+    var menu = b.closest("details");
+    if (menu) menu.open = false;
+    if (act === "open") openTerminal(t.id, "control");
+    else if (act === "view") openTerminal(t.id, "view");
+    else if (act === "takeover") {
+      if (confirm("Take control of " + t.name + "? The current user becomes read-only.")) openTerminal(t.id, "takeover");
+    } else if (act === "power") {
+      if (arg !== "status" && arg !== "on" &&
+          !confirm("Power " + arg + " " + t.name + " (" + t.host + ")?\n\nThis affects the real machine.")) return;
+      ipmiAction(t, "power", arg);
+    } else if (act === "sol-deactivate") ipmiAction(t, "sol-deactivate");
+    else if (act === "edit") showForm(t);
+    else if (act === "delete") {
+      if (!confirm("Delete the saved connection \u201c" + t.name + "\u201d?")) return;
+      api("DELETE", "api/targets/" + encodeURIComponent(t.id)).then(refresh);
+    }
+  });
+
+  $("targets").addEventListener("change", function (ev) {
+    if (!ev.target.classList.contains("port-select")) return;
+    if (ev.target.checked) WC().selected[ev.target.value] = true; else delete WC().selected[ev.target.value];
+    WC().updateMulti();
+  });
+
+  // ------------------------------------------------------------- form
+  var form = $("target-form");
+
+  function syncKind() {
+    var kind = form.kind.value;
+    form.port.placeholder = DEFAULT_PORT[kind];
+    form.user.placeholder = kind === "ipmi" ? "ADMIN" : kind === "ssh" ? "admin" : "(optional)";
+    Array.prototype.forEach.call(form.querySelectorAll("[data-kind]"), function (el) {
+      el.hidden = el.getAttribute("data-kind") !== kind;
+    });
+  }
+
+  function showForm(t) {
+    form.reset();
+    $("target-form-msg").textContent = "";
+    form.id.value = t ? t.id : "";
+    if (t) {
+      ["kind", "host", "user", "name", "ipmi_iface", "cipher"].forEach(function (k) {
+        if (t[k] != null && form[k]) form[k].value = t[k];
+      });
+      form.port.value = t.port !== DEFAULT_PORT[t.kind] ? t.port : "";
+      form.ignore_hostkey.checked = !!t.ignore_hostkey;
+      form.legacy.checked = !!t.legacy;
+      form.password.placeholder = t.has_password ? "(saved; leave empty to keep)" : "ask each time";
+    } else {
+      form.password.placeholder = "ask each time";
+    }
+    syncKind();
+    form.querySelector('[data-act="connect"]').hidden = !!t;
+    form.hidden = false;
+    form.host.focus();
+  }
+
+  function formData() {
+    var d = {};
+    ["id", "kind", "host", "port", "user", "password", "name", "ipmi_iface", "cipher"].forEach(function (k) {
+      d[k] = form[k].value.trim();
+    });
+    d.ignore_hostkey = form.ignore_hostkey.checked;
+    d.legacy = form.legacy.checked;
+    if (d.kind !== "ipmi") delete d.password;
+    return d;
+  }
+
+  var lastAct = "connect";
+  form.addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-act]");
+    if (b) lastAct = b.getAttribute("data-act");
+  });
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var d = formData();
+    var msg = $("target-form-msg");
+    msg.textContent = "";
+    var req;
+    if (lastAct === "connect") req = api("POST", "api/connect", d);
+    else if (d.id) req = api("PUT", "api/targets/" + encodeURIComponent(d.id), d);
+    else req = api("POST", "api/targets", d);
+    req.then(function (r) {
+      form.hidden = true;
+      refresh();
+      if (lastAct !== "save") openTerminal(r.target.id, "control");
+    }).catch(function (e) { msg.textContent = e.message; });
+  });
+  form.kind.addEventListener("change", syncKind);
+  $("target-cancel").addEventListener("click", function () { form.hidden = true; });
+  $("new-target").addEventListener("click", function () { showForm(null); });
+
+  window.WCTargets = {
+    start: function () {
+      $("targets-panel").hidden = false;
+      var tools = WC().meta.tools || {};
+      var missing = ["ipmitool", "ssh", "telnet"].filter(function (t) { return !tools[t]; });
+      if (missing.length) {
+        var p = document.createElement("p");
+        p.className = "hint";
+        p.textContent = "Not installed on this box: " + missing.join(", ") + ". Rerun install.sh to add them.";
+        $("targets-panel").insertBefore(p, $("targets"));
+      }
+      refresh();
+      setInterval(function () { if (!document.hidden) refresh(); }, 4000);
+      // net.html links here as #new=ipmi:10.0.0.5 to pre-fill the form
+      var m = /^#new=(ipmi|ssh|telnet):(.+)$/.exec(location.hash);
+      if (m) {
+        showForm(null);
+        form.kind.value = m[1];
+        form.host.value = decodeURIComponent(m[2]);
+        syncKind();
+        form.user.focus();
+        history.replaceState(null, "", location.pathname);
+        $("targets-panel").scrollIntoView();
+      }
+    }
+  };
+})();

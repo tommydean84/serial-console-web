@@ -1,0 +1,6 @@
+[Let the webconsole service set up spare Ethernet ports]
+Identity=unix-user:webconsole
+Action=org.freedesktop.NetworkManager.*
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

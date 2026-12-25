@@ -110,7 +110,7 @@
     $("ports").innerHTML = rows.join("");
     var present = {};
     ports.forEach(function (p) { present[p.id] = true; });
-    Object.keys(selected).forEach(function (id) { if (!present[id]) delete selected[id]; });
+    Object.keys(selected).forEach(function (id) { if (id.indexOf("t:") !== 0 && !present[id]) delete selected[id]; });
     updateMulti();
   }
 
@@ -136,7 +136,10 @@
     updateMulti();
   });
   $("open-multi").addEventListener("click", function () {
-    var ids = Object.keys(selected).sort();
+    var ids = Object.keys(selected).sort(function (a, b) {
+      // serial ports first, then network targets
+      return (a.indexOf("t:") === 0) - (b.indexOf("t:") === 0) || (a < b ? -1 : a > b ? 1 : 0);
+    });
     if (!ids.length) return;
     var p = new URLSearchParams(currentSettings());
     p.set("ports", ids.join(","));
@@ -158,6 +161,9 @@
     meta = m;
     $("hostname").textContent = "on " + m.hostname;
     $("who").textContent = "Signed in as " + m.user + " (" + m.ip + ")";
+    window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago };
+    if (m.net) $("net-link").hidden = false;
+    if (m.targets && window.WCTargets) window.WCTargets.start();
     $("footer").textContent = "webconsole " + m.version;
     fill($("baud"), m.baud_rates);
     fill($("data_bits"), m.data_bits);
