@@ -81,7 +81,7 @@
     this.q(".pane-control").addEventListener("click", function () {
       self.json({ type: self.role === "control" ? "release_control" : "take_control" });
     });
-    this.q(".pane-reconnect").addEventListener("click", function () { self.connect(self.mode); });
+    this.q(".pane-reconnect").addEventListener("click", function () { self.retries = 0; self.connect(self.mode); });
     this.q(".pane-max").addEventListener("click", function () {
       var on = !el.classList.contains("maximized");
       panes.forEach(function (p) { p.el.classList.remove("maximized"); });
@@ -153,7 +153,13 @@
       self.setConn("disconnected");
       self.role = null;
       self.update();
-      if (!self.closedByServer) self.msg("Connection to the console server was lost.", "error");
+      if (self.closedByServer) return;
+      if ((self.retries || 0) < 2) {
+        self.retries = (self.retries || 0) + 1;
+        setTimeout(function () { self.connect(self.mode); }, 600 * self.retries);
+        return;
+      }
+      self.msg("Connection to the console server was lost.", "error");
     };
   };
 
@@ -161,6 +167,7 @@
     var self = this;
     switch (m.type) {
       case "status":
+        this.retries = 0;
         var first = this.role === null;
         this.session = m.session;
         this.role = m.you.role;

@@ -8,7 +8,7 @@
   var OPTS = "webconsole.termopts";
   var MAX_TRANSCRIPT = 5 * 1024 * 1024;
 
-  var ws = null, myRole = null, session = null, closedByServer = false;
+  var ws = null, myRole = null, session = null, closedByServer = false, retries = 0;
   var enc = new TextEncoder();
   var dec = new TextDecoder("utf-8");
   var transcript = [], transcriptLen = 0, partial = "", partialTs = null;
@@ -162,16 +162,26 @@
       handle(msg);
     };
     ws.onclose = function () {
+      var hadSession = myRole !== null;
       setConn("disconnected");
       myRole = null;
       updateRole();
-      if (!closedByServer) flash("Connection to the console server was lost. Press Reconnect.", true, "error");
+      if (closedByServer) return;
+      // Retry quietly a couple of times (proxy hiccups, a stale connection
+      // after the laptop slept) before asking the user to press Reconnect.
+      if (retries < 2) {
+        retries++;
+        setTimeout(function () { connect(hadSession ? mode : (mode === "view" ? "view" : "control")); }, 600 * retries);
+        return;
+      }
+      flash("Connection to the console server was lost. Press Reconnect.", true, "error");
     };
   }
 
   function handle(msg) {
     switch (msg.type) {
       case "status":
+        retries = 0;
         var firstStatus = myRole === null;
         session = msg.session;
         myRole = msg.you.role;
@@ -242,6 +252,7 @@
   });
   $("btn-reconnect").addEventListener("click", function () {
     $("notice").hidden = true;
+    retries = 0;
     connect(mode === "view" ? "view" : "control");
   });
   $("btn-clear").addEventListener("click", function () { term.clear(); $("opts").open = false; term.focus(); });
