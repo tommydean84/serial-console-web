@@ -51,6 +51,16 @@ and certificate are kept.
 
 Then browse to `https://<box-ip>/` and log in with a Linux account on the box.
 
+### Uninstall
+
+```bash
+sudo ./uninstall.sh                   # keeps settings, certificate, saved connections and logs
+sudo ./uninstall.sh --purge           # deletes those too
+sudo ./uninstall.sh --purge --remove-lighttpd   # also removes lighttpd
+```
+
+Other packages the installer pulled in (python3, ipmitool, telnet) are left installed.
+
 ### Users
 
 | Group | Can do |

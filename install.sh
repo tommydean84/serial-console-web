@@ -170,6 +170,7 @@ fi
 # lighttpd refuses to start if its log directory is missing. Packages create it,
 # but diskless/PXE images and tmpfs /var/log may not have it, so recreate it on
 # every boot via tmpfiles.d.
+mkdir -p /etc/tmpfiles.d
 cat > /etc/tmpfiles.d/webconsole-lighttpd.conf <<TMPF
 d /var/log/lighttpd   0750 $LIGHTTPD_USER $LIGHTTPD_USER -
 d /var/cache/lighttpd 0750 $LIGHTTPD_USER $LIGHTTPD_USER -
@@ -233,8 +234,8 @@ fi
 
 # Who can log in: members of webconsole-users (consoles) and wheel/sudo (also
 # the System page). Root can't log in to the web page.
-ADMINS=$(getent group wheel sudo | cut -d: -f4 | tr ',' ' ' | xargs)
-USERS=$(getent group webconsole-users | cut -d: -f4 | tr ',' ' ' | xargs)
+ADMINS=$( (getent group wheel sudo || true) | cut -d: -f4 | tr ',' ' ' | xargs)
+USERS=$( (getent group webconsole-users || true) | cut -d: -f4 | tr ',' ' ' | xargs)
 say "Logins"
 echo "Log in with a Linux account on this box."
 echo "  Administrators (wheel/sudo): ${ADMINS:-none yet}"

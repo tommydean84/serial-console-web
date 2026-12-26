@@ -1,0 +1,148 @@
+#!/bin/bash
+# Remove webconsole from this box. Run from the repository directory:
+#
+#   sudo ./uninstall.sh                     remove the software, keep settings, saved
+#                                           connections, logs and the TLS certificate
+#   sudo ./uninstall.sh --purge             also delete those
+#   sudo ./uninstall.sh --remove-lighttpd   also remove the lighttpd packages, close
+#                                           HTTP/HTTPS in firewalld, reset SELinux boolean
+#   -y                                      don't ask for confirmation
+#
+# Distro packages installed alongside (python3, ipmitool, telnet, ...) are left alone.
+set -uo pipefail
+
+PURGE=0 REMOVE_LIGHTTPD=0 ASSUME_YES=0
+for a in "$@"; do
+    case "$a" in
+        --purge) PURGE=1 ;;
+        --remove-lighttpd) REMOVE_LIGHTTPD=1 ;;
+        -y|--yes) ASSUME_YES=1 ;;
+        -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option: $a (try --help)"; exit 1 ;;
+    esac
+done
+
+[ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo $0)"; exit 1; }
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+if have apt-get; then FAMILY=debian; elif have dnf; then FAMILY=rhel; else FAMILY=other; fi
+
+echo "This removes webconsole: the web app in /opt/webconsole, its services, login"
+echo "helper, polkit rules, PAM file, lighttpd site config and the 'webconsole' user."
+echo "Spare-port settings it made (NetworkManager profiles webconsole-*) are deleted."
+if [ "$PURGE" = 1 ]; then
+    echo "--purge: also deletes /etc/webconsole (settings, TLS certificate),"
+    echo "  /var/lib/webconsole (saved connections), /var/log/webconsole (session logs)"
+    echo "  and the 'webconsole-users' group."
+else
+    echo "Kept: /etc/webconsole, /var/lib/webconsole, /var/log/webconsole and the"
+    echo "  'webconsole-users' group (use --purge to delete them)."
+fi
+if [ "$REMOVE_LIGHTTPD" = 1 ]; then
+    echo "--remove-lighttpd: also removes the lighttpd packages and closes HTTP/HTTPS."
+else
+    echo "lighttpd stays installed with its stock configuration (--remove-lighttpd removes it)."
+fi
+if [ "$ASSUME_YES" != 1 ]; then
+    if [ ! -t 0 ]; then echo "Not a terminal: re-run with -y to confirm."; exit 1; fi
+    read -r -p "Continue? [y/N] " ans
+    case "$ans" in y|Y|yes|YES) ;; *) echo "Nothing changed."; exit 0 ;; esac
+fi
+
+# ---------------------------------------------------------------- services
+say "Stopping services"
+if have systemctl; then
+    systemctl disable --now webconsole.service webconsole-auth.socket 2>/dev/null
+    for u in $(systemctl list-units --all --plain --no-legend 'webconsole-system@*' 'webconsole-auth@*' 2>/dev/null | awk '{print $1}'); do
+        systemctl stop "$u" 2>/dev/null
+    done
+fi
+rm -f /etc/systemd/system/webconsole.service \
+      /etc/systemd/system/webconsole-auth.socket \
+      /etc/systemd/system/webconsole-auth@.service \
+      /etc/systemd/system/webconsole-system@.service
+if have systemctl; then
+    systemctl daemon-reload 2>/dev/null
+    systemctl reset-failed 'webconsole*' 2>/dev/null
+fi
+
+# ---------------------------------------------------------------- spare Ethernet ports
+if have nmcli; then
+    nmcli -t -f NAME connection show 2>/dev/null | grep '^webconsole-' | while read -r c; do
+        say "Deleting NetworkManager profile $c"
+        nmcli connection delete "$c" >/dev/null 2>&1 || echo "  could not delete $c"
+    done
+fi
+
+# ---------------------------------------------------------------- lighttpd site
+say "Removing the lighttpd site configuration"
+if [ "$FAMILY" = debian ]; then
+    have lighty-disable-mod && lighty-disable-mod webconsole >/dev/null 2>&1
+    rm -f /etc/lighttpd/conf-enabled/50-webconsole.conf /etc/lighttpd/conf-available/50-webconsole.conf
+    # install.sh disabled the stock welcome page; put it back if lighttpd stays
+    if [ "$REMOVE_LIGHTTPD" != 1 ] && [ -f /etc/lighttpd/conf-available/99-unconfigured.conf ]; then
+        have lighty-enable-mod && lighty-enable-mod unconfigured >/dev/null 2>&1
+    fi
+else
+    rm -f /etc/lighttpd/conf.d/webconsole.conf
+    if [ -f /etc/lighttpd/lighttpd.conf ]; then
+        sed -i '\#^include "/etc/lighttpd/conf.d/webconsole.conf"$#d' /etc/lighttpd/lighttpd.conf
+    fi
+fi
+rm -f /etc/tmpfiles.d/webconsole-lighttpd.conf
+
+# ---------------------------------------------------------------- helpers, rules, PAM
+say "Removing login helper, system helper, polkit rules and PAM file"
+rm -f /usr/local/libexec/webconsole-system \
+      /usr/local/sbin/webconsole-passwd \
+      /etc/polkit-1/rules.d/50-webconsole-system.rules \
+      /etc/polkit-1/rules.d/50-webconsole-networkmanager.rules \
+      /etc/polkit-1/localauthority/50-local.d/50-webconsole-networkmanager.pkla \
+      /etc/pam.d/webconsole \
+      /run/webconsole-auth.sock
+
+# ---------------------------------------------------------------- SELinux labels
+if have semanage; then
+    semanage fcontext -d "/opt/webconsole/static(/.*)?" 2>/dev/null
+    semanage fcontext -d "/etc/webconsole(/.*)?" 2>/dev/null
+fi
+
+# ---------------------------------------------------------------- application, user
+say "Removing /opt/webconsole and the webconsole user"
+rm -rf /opt/webconsole
+if id webconsole >/dev/null 2>&1; then
+    userdel webconsole 2>/dev/null || echo "  could not delete user webconsole (still running something?)"
+fi
+getent group webconsole >/dev/null && groupdel webconsole 2>/dev/null
+
+if [ "$PURGE" = 1 ]; then
+    say "Deleting settings, saved connections and logs"
+    rm -rf /etc/webconsole /var/lib/webconsole /var/log/webconsole
+    getent group webconsole-users >/dev/null && groupdel webconsole-users
+fi
+
+# ---------------------------------------------------------------- lighttpd itself
+if [ "$REMOVE_LIGHTTPD" = 1 ]; then
+    say "Removing lighttpd"
+    have systemctl && systemctl disable --now lighttpd 2>/dev/null
+    if [ "$FAMILY" = debian ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -q lighttpd lighttpd-mod-openssl 2>/dev/null ||
+            DEBIAN_FRONTEND=noninteractive apt-get purge -y -q lighttpd
+    elif [ "$FAMILY" = rhel ]; then
+        dnf remove -y lighttpd lighttpd-mod_openssl lighttpd-filesystem
+    fi
+    if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1; then
+        firewall-cmd -q --permanent --remove-service=http --remove-service=https
+        firewall-cmd -q --reload
+    fi
+    if have getsebool && getsebool httpd_can_network_connect 2>/dev/null | grep -q ' on$'; then
+        setsebool -P httpd_can_network_connect 0
+    fi
+elif have systemctl && systemctl is-enabled lighttpd >/dev/null 2>&1; then
+    systemctl restart lighttpd 2>/dev/null || echo "  lighttpd did not restart; check: journalctl -u lighttpd"
+fi
+
+say "webconsole has been removed."
+[ "$PURGE" = 1 ] || echo "Kept /etc/webconsole, /var/lib/webconsole and /var/log/webconsole; delete them with: sudo $0 --purge"
+exit 0
