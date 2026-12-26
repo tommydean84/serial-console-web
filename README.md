@@ -183,6 +183,14 @@ spare port pick a mode and press **Apply**:
 a new connection. Needs NetworkManager. Each port gets an nmcli profile named
 `webconsole-<port>`.
 
+**dnsmasq:** DHCP server mode is NetworkManager's "shared" mode, which starts its own
+private dnsmasq on that one port. The installer adds the dnsmasq program for this
+(`dnsmasq-base` on Debian, `dnsmasq` on AlmaLinux) but doesn't enable the standalone
+`dnsmasq` service. If you already run that service and it listens on all interfaces,
+NetworkManager's copy can't start; set `bind-interfaces` with an `interface=` line in
+`/etc/dnsmasq.conf`, or disable the service. If you install NetworkManager after
+webconsole, run `install.sh` again so it adds dnsmasq.
+
 ### System page
 
 Admins can **Check for updates**, **Install updates**, **Update & reboot**, **Update &
@@ -233,6 +241,7 @@ any console server.
 | Right password refused | Locked after failed tries: `faillock --user <name> --reset` |
 | System buttons refused | polkit rule missing; rerun `install.sh`, then `systemctl restart polkit` |
 | Ethernet ports page is read-only | NetworkManager isn't installed |
+| DHCP server mode fails to start | `journalctl -u NetworkManager -e`; a standalone dnsmasq service may hold port 53/67 (see dnsmasq above) |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
 

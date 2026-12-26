@@ -103,6 +103,9 @@ fi
 if svc_on ModemManager; then
     warn "ModemManager is running and may probe /dev/ttyACM* ports. If a port is 'in use by another program': systemctl disable --now ModemManager"
 fi
+if svc_on dnsmasq; then
+    warn "the standalone dnsmasq service is enabled. If it listens on all interfaces, the Ethernet ports page's DHCP server mode can't start; see 'dnsmasq' in the README"
+fi
 if systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' 2>/dev/null | grep -q .; then
     warn "a login prompt (serial-getty) is running on a USB serial port: $(systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' | awk '{print $1}' | xargs)"
 fi
