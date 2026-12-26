@@ -35,8 +35,30 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 
 ## Install
 
-Debian 11+ / Ubuntu 22.04+, Raspberry Pi OS (Bookworm or newer), or AlmaLinux / Rocky
-8 and 9 (lighttpd comes from EPEL).
+### Before you start
+
+* **A supported system with systemd:** Debian 11+, Ubuntu 22.04+, Raspberry Pi OS
+  (Bookworm or newer), or AlmaLinux / Rocky 8 and 9. Ideally a box dedicated to this,
+  with nothing else on ports 80 and 443.
+* **Internet access while installing**, for distro packages (plus EPEL on AlmaLinux)
+  and the `aiohttp` Python package from PyPI.
+* **git** to fetch the code: `sudo apt install git` or `sudo dnf install git`.
+* **A normal user account** to log in to the web page with (root can't), in the `wheel`
+  or `sudo` group for admin rights. See [Users](#users).
+* **NetworkManager**, only for the Ethernet ports page. It's standard on AlmaLinux,
+  Raspberry Pi OS and desktop installs. On a minimal Debian install run
+  `sudo apt install network-manager` first; ports listed in `/etc/network/interfaces`
+  stay as they are and the others become available to the page. On Ubuntu Server, also
+  set `renderer: NetworkManager` in `/etc/netplan/*.yaml` and run `sudo netplan apply`.
+  Install it before webconsole, or re-run `install.sh` afterwards.
+* **Hardware:** USB serial adapters (FTDI-based ones handle BREAK best) and, for BMCs,
+  a spare Ethernet port or USB Ethernet adapter.
+
+Everything else is installed for you: lighttpd, Python 3.8+ (Python 3.12 is added on
+AlmaLinux 8), OpenSSL, ipmitool, the SSH and telnet clients, and dnsmasq when
+NetworkManager is present.
+
+### Installing
 
 ```bash
 git clone https://github.com/tommydean84/serial-console-web.git
