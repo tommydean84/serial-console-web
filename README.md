@@ -13,7 +13,9 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
   no / RTS-CTS / XON-XOFF flow control
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
-* DTR / RTS toggles, Enter = CR/CRLF/LF, Backspace = DEL/^H, save session log
+* DTR / RTS toggles, Enter = CR/CRLF/LF, Backspace = DEL/^H
+* **Save log** and **Clear screen** on the toolbar, with a log file name box per port
+* **Upload script:** send a text file of commands, one line at a time, with a Stop button
 * **Multi-console view:** tick several ports and open them tiled in one tab, then
   type into all of them at once (broadcast) or send commands from a shared command box
 * Port locking: one person controls a port at a time; others see who has it and can
@@ -192,9 +194,30 @@ Every pane has a **Sync** box. Two ways to send the same thing to all Sync panes
 * **Command box** (above the panes): type a command and press Enter to send it to all
   Sync panes. Paste several lines (or use Shift+Enter) to send a block of config; lines
   go out one at a time with a pause between them (Options > Delay between lines, default
-  300 ms) so slow consoles don't drop characters.
+  300 ms) so slow consoles don't drop characters. **Upload script…** next to it sends
+  a text file the same way, and **Stop** halts either one.
 
-BREAK is never broadcast; it's always per pane.
+Each pane also has its own log file name box, **Save log** and **Clear**; the toolbar has
+**Save all logs** (one file per pane) and **Clear all**. BREAK is never broadcast; it's
+always per pane.
+
+## Logs and scripts
+
+* **Save log** downloads everything the tab received since it opened (newest 5 MB),
+  with ANSI colour codes removed. Options > Timestamps adds the arrival time to each
+  line. **Clear screen** only clears the screen; the saved log still has everything.
+* **Log file name:** type a name in the box next to Save log, e.g. `core-sw1 upgrade`.
+  `.log` is added if there's no extension, and the name is remembered for that port in
+  that browser. Leave it empty for `<port>-<date>-<time>.log`. Press Enter in the box
+  to save straight away.
+* **Upload script…** sends a plain text file (up to 1 MB) one line at a time, each line
+  followed by your Enter setting, with Options > Delay between lines in between (100 ms
+  to 2 s). You confirm first, progress shows on the toolbar, and **Stop** halts it. It
+  doesn't wait for prompts, so give slow commands a longer delay. Lines are sent as they
+  are, including blank lines and comments. You need control of the console; in the
+  tiled view the script goes to every Sync pane you control.
+* Separately from these browser downloads, the box itself can log every session to
+  `/var/log/webconsole` (`WEBCONSOLE_LOG_DIR`).
 
 ## Network consoles: IPMI, SSH, telnet
 

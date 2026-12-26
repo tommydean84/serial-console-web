@@ -7,15 +7,12 @@
   var portId = params.get("port") || (targetId ? "connection" : null);
   var mode = params.get("mode") || "control";
   var OPTS = "webconsole.termopts";
-  var MAX_TRANSCRIPT = 5 * 1024 * 1024;
 
   var ws = null, myRole = null, session = null, closedByServer = false, retries = 0;
   var enc = new TextEncoder();
-  var dec = new TextDecoder("utf-8");
-  var transcript = [], transcriptLen = 0, partial = "", partialTs = null;
 
   // ---------------------------------------------------------------- options
-  var opts = { enter: "cr", bs: "del", font: 14, confirmBreak: true, timestamps: false };
+  var opts = { enter: "cr", bs: "del", font: 14, confirmBreak: true, timestamps: false, lineDelay: 300 };
   try { Object.assign(opts, JSON.parse(localStorage.getItem(OPTS)) || {}); } catch (e) {}
   function saveOpts() { try { localStorage.setItem(OPTS, JSON.stringify(opts)); } catch (e) {} }
   $("opt-enter").value = opts.enter;
@@ -23,6 +20,7 @@
   $("opt-font").value = String(opts.font);
   $("opt-confirm-break").checked = opts.confirmBreak;
   $("opt-timestamps").checked = opts.timestamps;
+  $("opt-linedelay").value = String(opts.lineDelay);
 
   // ---------------------------------------------------------------- terminal
   var term = new Terminal({
@@ -64,49 +62,43 @@
     sendBytes(b);
   });
 
-  // ---------------------------------------------------------------- transcript (for Save log)
-  function record(bytes) {
-    var text = dec.decode(bytes, { stream: true });
-    var now = new Date();
-    var parts = (partial + text).split("\n");
-    if (partialTs === null) partialTs = now;
-    partial = parts.pop();
-    for (var i = 0; i < parts.length; i++) {
-      pushLine(partialTs, parts[i]);
-      partialTs = now;
-    }
-    if (!partial) partialTs = null;
-  }
-  function pushLine(ts, line) {
-    transcript.push([ts, line]);
-    transcriptLen += line.length + 1;
-    while (transcriptLen > MAX_TRANSCRIPT && transcript.length) transcriptLen -= transcript.shift()[1].length + 1;
-  }
-  function stripAnsi(s) {
-    return s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\x1b[()][0-9A-Za-z]/g, "")
-      .replace(/\x1b[@-_]/g, "").replace(/\r/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-  }
-  function pad(n, w) { n = String(n); while (n.length < (w || 2)) n = "0" + n; return n; }
-  function fmtTs(d) {
-    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
-      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
-  }
+  // ---------------------------------------------------------------- Save log, scripts
+  var T = window.WCTools;
+  var transcript = new T.Transcript();
+  var logKey = targetId ? "t:" + targetId : portId;
+  T.bindNameBox($("logname"), logKey);
+  function record(bytes) { transcript.record(bytes); }
   function saveLog() {
-    var lines = transcript.slice();
-    if (partial) lines.push([partialTs || new Date(), partial]);
-    var out = lines.map(function (l) {
-      return (opts.timestamps ? "[" + fmtTs(l[0]) + "] " : "") + stripAnsi(l[1]);
-    }).join("\n") + "\n";
-    var d = new Date();
-    var name = portId + "-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" +
-      pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".log";
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([out], { type: "text/plain" }));
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    T.download(T.cleanName($("logname").value, portId), transcript.text(opts.timestamps));
   }
+
+  var script = null;
+  function scriptUI(running, text) {
+    $("btn-script").hidden = running;
+    $("btn-script-stop").hidden = !running;
+    $("script-progress").textContent = text || "";
+  }
+  function startScript(file) {
+    T.readScript(file).then(function (sc) {
+      if (!sc.lines.length) { flash(sc.name + " is empty"); return; }
+      if (myRole !== "control") { flash("Take control first: this tab is read-only.", false, "error"); return; }
+      if (!confirm("Send " + sc.lines.length + " line" + (sc.lines.length === 1 ? "" : "s") + " from " + sc.name +
+                   " to " + portId + ", " + opts.lineDelay + " ms apart?\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
+      scriptUI(true, sc.name + ": 0/" + sc.lines.length);
+      script = T.runLines(sc.lines, opts.lineDelay, function (line) {
+        if (!(ws && ws.readyState === 1 && myRole === "control")) return false;
+        sendBytes(enc.encode(line + enterSeq()));
+      }, function (n, total) {
+        $("script-progress").textContent = sc.name + ": " + n + "/" + total;
+      }, function (err) {
+        script = null;
+        scriptUI(false);
+        flash(err ? "Script " + err + "." : "Script " + sc.name + " sent (" + sc.lines.length + " lines).", false, err ? "error" : "");
+        term.focus();
+      });
+    }).catch(function (e) { flash(e.message, false, "error"); });
+  }
+  function enterSeq() { return opts.enter === "crlf" ? "\r\n" : opts.enter === "lf" ? "\n" : "\r"; }
 
   // ---------------------------------------------------------------- UI state
   var noticeTimer = null;
@@ -131,7 +123,8 @@
     var ctl = myRole === "control";
     r.textContent = myRole ? (ctl ? "control" : "read-only") : "";
     r.className = "badge " + (ctl ? "free" : "busy");
-    ["btn-break", "btn-altbreak", "dtr", "rts", "break-ms"].forEach(function (id) { $(id).disabled = !ctl; });
+    ["btn-break", "btn-altbreak", "dtr", "rts", "break-ms", "btn-script"].forEach(function (id) { $(id).disabled = !ctl; });
+    if (!ctl && script) script.stop();
     var b = $("btn-control");
     b.hidden = !myRole;
     b.textContent = ctl ? "Release control" : "Take control";
@@ -273,8 +266,13 @@
     retries = 0;
     connect(mode === "view" ? "view" : "control");
   });
-  $("btn-clear").addEventListener("click", function () { term.clear(); $("opts").open = false; term.focus(); });
-  $("btn-save").addEventListener("click", function () { saveLog(); $("opts").open = false; });
+  $("btn-clear").addEventListener("click", function () { term.clear(); term.focus(); });
+  $("btn-save").addEventListener("click", saveLog);
+  $("logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveLog(); } });
+  $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
+  $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
+  $("btn-script-stop").addEventListener("click", function () { if (script) script.stop(); });
+  $("opt-linedelay").addEventListener("change", function () { opts.lineDelay = parseInt(this.value, 10); saveOpts(); });
   $("opt-enter").addEventListener("change", function () { opts.enter = this.value; saveOpts(); });
   $("opt-bs").addEventListener("change", function () { opts.bs = this.value; saveOpts(); });
   $("opt-font").addEventListener("change", function () {

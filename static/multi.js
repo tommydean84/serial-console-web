@@ -7,7 +7,8 @@
   var OPTS = "webconsole.multiopts";
   var enc = new TextEncoder();
 
-  var opts = { enter: "cr", bs: "del", font: 13, confirmBreak: true, lineDelay: 300, layout: "auto" };
+  var opts = { enter: "cr", bs: "del", font: 13, confirmBreak: true, lineDelay: 300, layout: "auto", timestamps: false };
+  var T = window.WCTools;
   try { Object.assign(opts, JSON.parse(localStorage.getItem(OPTS)) || {}); } catch (e) {}
   function saveOpts() { try { localStorage.setItem(OPTS, JSON.stringify(opts)); } catch (e) {} }
 
@@ -39,6 +40,9 @@
         '<span class="badge pane-role"></span>' +
         '<span class="badge pane-conn"></span>' +
         '<span class="tb-spacer"></span>' +
+        '<input class="logname pane-logname" title="File name for this pane\'s Save log (remembered for this port)">' +
+        '<button class="secondary pane-save" title="Download everything this pane received">Save log</button>' +
+        '<button class="secondary pane-clear" title="Clear this pane\'s screen">Clear</button>' +
         '<button class="danger pane-break" title="Send BREAK (500 ms)">BREAK</button>' +
         '<button class="secondary pane-control"></button>' +
         '<button class="secondary pane-reconnect" hidden>Reconnect</button>' +
@@ -48,6 +52,8 @@
       '<div class="pane-term"></div>';
     $("grid").appendChild(el);
     this.q = function (sel) { return el.querySelector(sel); };
+    this.transcript = new T.Transcript();
+    T.bindNameBox(this.q(".pane-logname"), portId);
 
     this.term = new Terminal({
       fontFamily: '"DejaVu Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace',
@@ -82,6 +88,9 @@
       self.json({ type: self.role === "control" ? "release_control" : "take_control" });
     });
     this.q(".pane-reconnect").addEventListener("click", function () { self.retries = 0; self.connect(self.mode); });
+    this.q(".pane-save").addEventListener("click", function () { self.saveLog(); });
+    this.q(".pane-logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self.saveLog(); } });
+    this.q(".pane-clear").addEventListener("click", function () { self.term.clear(); self.term.focus(); });
     this.q(".pane-max").addEventListener("click", function () {
       var on = !el.classList.contains("maximized");
       panes.forEach(function (p) { p.el.classList.remove("maximized"); });
@@ -102,6 +111,10 @@
   Pane.prototype.refit = function () {
     try { this.fit.fit(); } catch (e) {}
     this.json({ type: "resize", cols: this.term.cols, rows: this.term.rows });
+  };
+  Pane.prototype.saveLog = function () {
+    var id = this.session ? this.session.port : this.portId;
+    T.download(T.cleanName(this.q(".pane-logname").value, id), this.transcript.text(opts.timestamps));
   };
   Pane.prototype.synced = function () { return this.q(".pane-sync input").checked; };
   Pane.prototype.setSync = function (on) {
@@ -153,7 +166,12 @@
     ws.binaryType = "arraybuffer";
     ws.onopen = function () { self.setConn("connected"); };
     ws.onmessage = function (ev) {
-      if (typeof ev.data !== "string") { self.term.write(new Uint8Array(ev.data)); return; }
+      if (typeof ev.data !== "string") {
+        var bytes = new Uint8Array(ev.data);
+        self.term.write(bytes);
+        self.transcript.record(bytes);
+        return;
+      }
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       self.handle(m);
     };
@@ -242,33 +260,55 @@
   function updateCounts() {
     var n = targets().length;
     $("sync-count").textContent = n;
-    $("cmd-send").disabled = n === 0;
+    $("cmd-send").disabled = n === 0 || !!run;
+    $("btn-script").disabled = n === 0;
     document.body.classList.toggle("broadcasting", $("broadcast").checked);
   }
 
-  var sending = false;
-  function sendCommand() {
-    if (sending) return;
-    var text = $("cmd").value.replace(/\r\n?/g, "\n");
-    var lines = text.split("\n");
-    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  // Several lines from the command box, or a script file, go out one line at a
+  // time to the Sync panes that are in control.
+  var run = null;
+  function sendLines(lines, label, onDone) {
     var to = targets();
-    if (!to.length) return;
-    sending = true;
+    if (!to.length || run) return;
     $("cmd-send").disabled = true;
-    var i = 0;
-    (function next() {
-      if (i >= lines.length) {
-        sending = false;
-        $("cmd").value = "";
-        autosize();
-        updateCounts();
-        return;
-      }
-      var bytes = enc.encode(lines[i++] + enterSeq());
-      to.forEach(function (p) { p.send(bytes); });
-      setTimeout(next, i < lines.length ? opts.lineDelay : 0);
-    })();
+    $("btn-script").hidden = true;
+    $("btn-stop").hidden = lines.length < 2;
+    run = T.runLines(lines, opts.lineDelay, function (line) {
+      var bytes = enc.encode(line + enterSeq());
+      var sent = 0;
+      to.forEach(function (p) { if (p.send(bytes)) sent++; });
+      if (!sent) return false;
+    }, function (n, total) {
+      $("script-progress").textContent = total > 1 ? label + n + "/" + total : "";
+    }, function (err) {
+      run = null;
+      $("btn-stop").hidden = true;
+      $("btn-script").hidden = false;
+      $("script-progress").textContent = err ? label + err : "";
+      updateCounts();
+      if (onDone) onDone(err);
+    });
+  }
+  function sendCommand() {
+    var lines = $("cmd").value.replace(/\r\n?/g, "\n").split("\n");
+    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+    sendLines(lines, "Sending ", function (err) {
+      if (!err) { $("cmd").value = ""; autosize(); }
+    });
+  }
+  function startScript(file) {
+    T.readScript(file).then(function (sc) {
+      var to = targets();
+      if (!sc.lines.length) { alert(sc.name + " is empty"); return; }
+      if (!to.length) { alert("No Sync pane is in control, so there is nowhere to send the script."); return; }
+      if (!confirm("Send " + sc.lines.length + " line" + (sc.lines.length === 1 ? "" : "s") + " from " + sc.name + " to " +
+                   to.length + " pane" + (to.length === 1 ? "" : "s") + " (" + to.map(function (p) { return p.session ? p.session.port : p.portId; }).join(", ") +
+                   "), " + opts.lineDelay + " ms apart?\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
+      sendLines(sc.lines, sc.name + ": ", function (err) {
+        if (!err) $("script-progress").textContent = sc.name + ": sent " + sc.lines.length + " lines";
+      });
+    }).catch(function (e) { alert(e.message); });
   }
 
   function autosize() {
@@ -295,6 +335,7 @@
   $("opt-font").value = String(opts.font);
   $("opt-linedelay").value = String(opts.lineDelay);
   $("opt-confirm-break").checked = opts.confirmBreak;
+  $("opt-timestamps").checked = opts.timestamps;
   $("layout").value = opts.layout;
 
   $("opt-enter").addEventListener("change", function () { opts.enter = this.value; saveOpts(); });
@@ -311,6 +352,14 @@
   $("sync-all").addEventListener("click", function () { panes.forEach(function (p) { p.setSync(true); }); updateCounts(); });
   $("sync-none").addEventListener("click", function () { panes.forEach(function (p) { p.setSync(false); }); updateCounts(); });
   $("cmd-send").addEventListener("click", sendCommand);
+  $("opt-timestamps").addEventListener("change", function () { opts.timestamps = this.checked; saveOpts(); });
+  $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
+  $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
+  $("btn-stop").addEventListener("click", function () { if (run) run.stop(); });
+  $("clear-all").addEventListener("click", function () { panes.forEach(function (p) { p.term.clear(); }); });
+  $("save-all").addEventListener("click", function () {
+    panes.forEach(function (p, i) { setTimeout(function () { p.saveLog(); }, i * 300); });
+  });
   $("cmd").addEventListener("input", autosize);
   $("cmd").addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendCommand(); }

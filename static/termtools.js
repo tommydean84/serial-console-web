@@ -1,0 +1,119 @@
+// Shared by term.html and multi.html: session transcript for "Save log",
+// log file names, and sending a script file line by line.
+(function () {
+  "use strict";
+  var MAX_TRANSCRIPT = 5 * 1024 * 1024;
+
+  function pad(n, w) { n = String(n); while (n.length < (w || 2)) n = "0" + n; return n; }
+  function fmtTs(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
+  }
+  function stamp(d) {
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" +
+      pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+  function stripAnsi(s) {
+    return s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\x1b[()][0-9A-Za-z]/g, "")
+      .replace(/\x1b[@-_]/g, "").replace(/\r/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  }
+
+  // Everything received, line by line with arrival times (newest 5 MB).
+  function Transcript() {
+    this.lines = []; this.len = 0; this.partial = ""; this.partialTs = null;
+    this.dec = new TextDecoder("utf-8");
+  }
+  Transcript.prototype.record = function (bytes) {
+    var now = new Date();
+    var parts = (this.partial + this.dec.decode(bytes, { stream: true })).split("\n");
+    if (this.partialTs === null) this.partialTs = now;
+    this.partial = parts.pop();
+    for (var i = 0; i < parts.length; i++) {
+      this.lines.push([this.partialTs, parts[i]]);
+      this.len += parts[i].length + 1;
+      this.partialTs = now;
+    }
+    if (!this.partial) this.partialTs = null;
+    while (this.len > MAX_TRANSCRIPT && this.lines.length) this.len -= this.lines.shift()[1].length + 1;
+  };
+  Transcript.prototype.text = function (timestamps) {
+    var lines = this.lines.slice();
+    if (this.partial) lines.push([this.partialTs || new Date(), this.partial]);
+    return lines.map(function (l) {
+      return (timestamps ? "[" + fmtTs(l[0]) + "] " : "") + stripAnsi(l[1]);
+    }).join("\n") + "\n";
+  };
+
+  // Default log name for a port or connection, e.g. ttyUSB0-20261226-153012
+  function shortId(id) { return String(id || "console").replace(/^t:/, "").replace(/^.*\//, ""); }
+  function defaultName(id) { return shortId(id) + "-" + stamp(new Date()); }
+  function cleanName(name, id) {
+    name = String(name || "").trim().replace(/[\/\\:*?"<>|\x00-\x1f]+/g, "_").replace(/^\.+/, "");
+    if (!name) name = defaultName(id);
+    if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += ".log";
+    return name;
+  }
+  // The name typed into a log name box is remembered per port/connection.
+  function nameKey(id) { return "webconsole.logname:" + id; }
+  function loadName(id) { try { return localStorage.getItem(nameKey(id)) || ""; } catch (e) { return ""; } }
+  function storeName(id, v) {
+    try { if (v) localStorage.setItem(nameKey(id), v); else localStorage.removeItem(nameKey(id)); } catch (e) {}
+  }
+  function bindNameBox(input, id) {
+    input.value = loadName(id);
+    input.placeholder = shortId(id) + "-<date>-<time>.log";
+    input.addEventListener("change", function () { storeName(id, input.value.trim()); });
+  }
+
+  function download(name, text) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  // Read a text file of commands. Returns a promise of {name, lines}.
+  function readScript(file) {
+    return new Promise(function (resolve, reject) {
+      if (file.size > 1024 * 1024) { reject(new Error("Script is larger than 1 MB")); return; }
+      var r = new FileReader();
+      r.onload = function () {
+        var text = String(r.result).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+        var lines = text.split("\n");
+        if (lines.length && lines[lines.length - 1] === "") lines.pop();
+        if (/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text)) { reject(new Error(file.name + " doesn't look like a text file")); return; }
+        resolve({ name: file.name, lines: lines });
+      };
+      r.onerror = function () { reject(r.error || new Error("Could not read " + file.name)); };
+      r.readAsText(file);
+    });
+  }
+
+  // Send lines one at a time. send(line) returns false to abort (e.g. lost control).
+  function runLines(lines, delayMs, send, onProgress, onDone) {
+    var i = 0, stopped = false, timer = null;
+    function next() {
+      if (stopped) return;
+      if (i >= lines.length) { onDone(null); return; }
+      if (send(lines[i]) === false) { stopped = true; onDone("stopped after " + i + " of " + lines.length + " lines (console not writable)"); return; }
+      i++;
+      onProgress(i, lines.length);
+      timer = setTimeout(next, i < lines.length ? delayMs : 0);
+    }
+    next();
+    return {
+      stop: function () {
+        if (stopped) return;
+        stopped = true; clearTimeout(timer);
+        onDone("stopped after " + i + " of " + lines.length + " lines");
+      }
+    };
+  }
+
+  window.WCTools = {
+    Transcript: Transcript, defaultName: defaultName, cleanName: cleanName, bindNameBox: bindNameBox,
+    download: download, readScript: readScript, runLines: runLines
+  };
+})();

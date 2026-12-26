@@ -49,6 +49,19 @@
     <button id="btn-reconnect" class="secondary" hidden>Reconnect</button>
   </span>
 
+  <span class="tb-group" id="log-group">
+    <input id="logname" class="logname" title="File name for Save log (remembered for this port). Leave empty for port name + date and time.">
+    <button id="btn-save" class="secondary" title="Download everything received since this tab opened">Save log</button>
+    <button id="btn-clear" class="secondary" title="Clear the screen (the saved log keeps everything)">Clear screen</button>
+  </span>
+
+  <span class="tb-group" id="script-group">
+    <button id="btn-script" class="secondary" title="Send a text file of commands, one line at a time">Upload script&hellip;</button>
+    <input type="file" id="script-file" accept=".txt,.cfg,.conf,.scr,.ttl,.cmd,text/plain" hidden>
+    <span id="script-progress" class="tb-note"></span>
+    <button id="btn-script-stop" class="danger" hidden>Stop script</button>
+  </span>
+
   <span class="tb-spacer"></span>
 
   <span class="tb-group">
@@ -74,11 +87,17 @@
             <option>16</option><option>18</option><option>20</option>
           </select>
         </label>
+        <label>Script: delay between lines
+          <select id="opt-linedelay" title="Pause after each line when sending a script">
+            <option value="100">100 ms</option>
+            <option value="300">300 ms</option>
+            <option value="500">500 ms</option>
+            <option value="1000">1 s</option>
+            <option value="2000">2 s</option>
+          </select>
+        </label>
         <label class="tb-check"><input type="checkbox" id="opt-confirm-break" checked> Confirm before BREAK</label>
         <label class="tb-check"><input type="checkbox" id="opt-timestamps"> Timestamps in saved log</label>
-        <hr>
-        <button id="btn-clear" class="secondary">Clear screen</button>
-        <button id="btn-save" class="secondary">Save log…</button>
       </div>
     </details>
   </span>
@@ -89,6 +108,7 @@
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
 <script src="common.js"></script>
+<script src="termtools.js"></script>
 <script src="term.js"></script>
 </body>
 </html>

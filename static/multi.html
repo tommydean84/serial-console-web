@@ -33,6 +33,11 @@
     </label>
   </span>
 
+  <span class="tb-group">
+    <button id="save-all" class="secondary" title="Download one log file per pane">Save all logs</button>
+    <button id="clear-all" class="secondary" title="Clear every pane's screen (saved logs keep everything)">Clear all</button>
+  </span>
+
   <span class="tb-spacer"></span>
 
   <span class="tb-group">
@@ -59,14 +64,17 @@
           </select>
         </label>
         <label>Delay between lines
-          <select id="opt-linedelay" title="Pause after each line when sending several lines from the command box">
+          <select id="opt-linedelay" title="Pause after each line when sending several lines or a script">
             <option value="0">none</option>
             <option value="100">100 ms</option>
             <option value="300" selected>300 ms</option>
+            <option value="500">500 ms</option>
             <option value="1000">1 s</option>
+            <option value="2000">2 s</option>
           </select>
         </label>
         <label class="tb-check"><input type="checkbox" id="opt-confirm-break" checked> Confirm before BREAK</label>
+        <label class="tb-check"><input type="checkbox" id="opt-timestamps"> Timestamps in saved logs</label>
       </div>
     </details>
   </span>
@@ -75,6 +83,10 @@
 <div id="sendbar">
   <textarea id="cmd" rows="1" placeholder="Command to send to the Sync panes. Enter sends, Shift+Enter adds a line. Paste several lines to send them one by one."></textarea>
   <button id="cmd-send">Send to <span id="sync-count">0</span> panes</button>
+  <button id="btn-script" class="secondary" title="Send a text file of commands to the Sync panes, one line at a time">Upload script&hellip;</button>
+  <input type="file" id="script-file" accept=".txt,.cfg,.conf,.scr,.ttl,.cmd,text/plain" hidden>
+  <span id="script-progress" class="tb-note"></span>
+  <button id="btn-stop" class="danger" hidden>Stop</button>
 </div>
 
 <div id="grid"></div>
@@ -82,6 +94,7 @@
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
 <script src="common.js"></script>
+<script src="termtools.js"></script>
 <script src="multi.js"></script>
 </body>
 </html>
