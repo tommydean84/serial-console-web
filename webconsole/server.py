@@ -488,14 +488,14 @@ def _admin_only(request):
 
 async def api_system(request):
     err = _admin_only(request)
-    if err:
+    if err is not None:
         return err
     return web.json_response(await system.status())
 
 
 async def api_system_action(request):
     err = _admin_only(request)
-    if err:
+    if err is not None:
         return err
     action = request.match_info["action"]
     user, ip = client_identity(request, request.app["hub"].cfg)

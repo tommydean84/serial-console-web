@@ -32,11 +32,14 @@ StateDirectory=webconsole
 LogsDirectory=webconsole
 # UUCP lock files (LCK..ttyUSB0) so minicom/screen/picocom see the port as busy
 ReadWritePaths=-/run/lock -/var/lock
-# Only allow USB serial devices (ttyUSB = FTDI/PL2303/CP210x, ttyACM = CDC-ACM).
-# If you add /dev/ttyS* to WEBCONSOLE_PORT_GLOBS, also add: DeviceAllow=char-ttyS rw
+# Serial devices only: ttyUSB = FTDI/PL2303/CP210x, ttyACM = CDC-ACM, and the
+# built-in ports ttyS (PC RS-232, Raspberry Pi mini UART) and ttyAMA (Raspberry
+# Pi UART). Which of them are listed is decided by WEBCONSOLE_PORT_GLOBS.
 DevicePolicy=closed
 DeviceAllow=char-ttyUSB rw
 DeviceAllow=char-ttyACM rw
+DeviceAllow=char-ttyS rw
+DeviceAllow=char-ttyAMA rw
 # Pseudo-terminals for IPMI SOL / ssh / telnet sessions
 DeviceAllow=/dev/ptmx rw
 DeviceAllow=/dev/tty rw

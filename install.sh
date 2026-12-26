@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install webconsole on Debian 11+/Ubuntu 22.04+ or AlmaLinux/Rocky/RHEL 8+.
+# Install webconsole on Debian 11+/Ubuntu 22.04+/Raspberry Pi OS or AlmaLinux/Rocky/RHEL 8+.
 # Run from the repository directory:  sudo ./install.sh
 # Safe to re-run for upgrades; it keeps your users, certificate and settings.
 set -euo pipefail
@@ -11,6 +11,12 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo $0)"; exit 1; }
 . /etc/os-release
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+
+PI_MODEL=
+if [ -r /proc/device-tree/model ] && grep -qa "Raspberry Pi" /proc/device-tree/model; then
+    PI_MODEL=$(tr -d '\0' < /proc/device-tree/model)
+fi
+echo "Installing on ${PRETTY_NAME:-$ID} ($(uname -m))${PI_MODEL:+, $PI_MODEL}"
 
 # ---------------------------------------------------------------- packages
 say "Installing packages"
@@ -84,10 +90,20 @@ if [ ! -x "$PREFIX/venv/bin/python" ] || \
 fi
 # Old bundled pip can't install prebuilt wheels and falls back to compiling.
 "$PREFIX/venv/bin/python" -m pip install -q --upgrade pip || true
-if ! "$PREFIX/venv/bin/python" -m pip install -q --upgrade -r "$PREFIX/requirements.txt"; then
-    echo "pip could not install aiohttp. Check internet/proxy access to pypi.org and"
-    echo "files.pythonhosted.org (pip honours https_proxy=http://proxy:port)."
-    exit 1
+# PyPI has ready-made aiohttp packages for x86-64, 64-bit ARM and 32-bit ARMv7
+# (Pi 2 and newer); Raspberry Pi OS also points pip at piwheels.org.
+if ! "$PREFIX/venv/bin/python" -m pip install -q --upgrade --prefer-binary -r "$PREFIX/requirements.txt"; then
+    if [ "$FAMILY" = debian ] && apt-get install -y -q python3-aiohttp; then
+        # Fall back to the distro's aiohttp (e.g. Pi Zero/Pi 1, or no PyPI access)
+        echo "pip failed; using the distribution's python3-aiohttp instead."
+        rm -rf "$PREFIX/venv"
+        /usr/bin/python3 -m venv --system-site-packages "$PREFIX/venv"
+        "$PREFIX/venv/bin/python" -c 'import aiohttp' || exit 1
+    else
+        echo "pip could not install aiohttp. Check internet/proxy access to pypi.org and"
+        echo "files.pythonhosted.org (pip honours https_proxy=http://proxy:port)."
+        exit 1
+    fi
 fi
 chown -R root:root "$PREFIX"
 chmod -R a+rX "$PREFIX"
@@ -232,3 +248,7 @@ say "Done. Open https://${IP:-$(hostname)}/ in a browser."
 echo "Add users:   sudo usermod -aG webconsole-users <name>   (admins: wheel or sudo group)"
 echo "Settings:    $ETC/webconsole.env  (then: systemctl restart webconsole)"
 echo "Logs:        journalctl -u webconsole -f ; session logs in /var/log/webconsole"
+if [ -n "$PI_MODEL" ]; then
+    echo "Raspberry Pi: USB serial adapters work as on any PC. To also use the GPIO UART"
+    echo "(3.3 V only), see 'Raspberry Pi' in $PREFIX/README.md."
+fi

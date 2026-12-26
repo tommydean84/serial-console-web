@@ -109,7 +109,14 @@ def main():
     env = dict(os.environ, WEBCONSOLE_AUTH="none", WEBCONSOLE_PORT_GLOBS=A, WEBCONSOLE_PORT=str(PORT), WEBCONSOLE_LOG_DIR="")
     srv = subprocess.Popen([sys.executable, "-m", "webconsole"], cwd=ROOT, env=env)
     try:
-        time.sleep(1.5)
+        # wait for the server (slow boards and emulators can take a while)
+        import socket
+        for _ in range(120):
+            try:
+                socket.create_connection(("127.0.0.1", PORT), 1).close()
+                break
+            except OSError:
+                time.sleep(0.5)
         asyncio.run(run())
         print("all good")
     finally:

@@ -52,6 +52,22 @@ async def start(action):
     return True, "%s started" % ACTIONS[action]
 
 
+def new_kernel_since(booted):
+    """True if a kernel other than the running one was installed after boot.
+
+    Ubuntu flags this in /run/reboot-required; Debian, Raspberry Pi OS and
+    AlmaLinux don't, so look for a newer /lib/modules/<version> directory.
+    """
+    running = os.uname().release
+    try:
+        for d in os.listdir("/lib/modules"):
+            if d != running and os.path.getmtime(os.path.join("/lib/modules", d)) > booted + 60:
+                return True
+    except OSError:
+        pass
+    return False
+
+
 async def status(log_lines=300):
     running = []
     for a in ACTIONS:
@@ -74,7 +90,8 @@ async def status(log_lines=300):
             uptime = float(f.read().split()[0])
     except (OSError, ValueError):
         pass
-    reboot_needed = os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required")
+    reboot_needed = (os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required")
+                     or (uptime is not None and new_kernel_since(time.time() - uptime)))
     return {
         "running": running,
         "actions": ACTIONS,

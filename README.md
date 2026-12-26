@@ -62,11 +62,12 @@ run `picocom -b 9600 /dev/ttyUSB0`; it respects this app's locks.
 
 ## Install
 
-Works on Debian 11+ / Ubuntu 22.04+ and AlmaLinux / Rocky 8 and 9 (lighttpd comes from
-EPEL there; on AlmaLinux 8 the installer adds Python 3.12 from AppStream alongside the
-stock 3.6, which is too old for aiohttp). Uses only distro packages plus `aiohttp` from PyPI. The Debian/Ubuntu path
-has been run end to end on Ubuntu 24.04; the AlmaLinux path (EPEL, SELinux, firewalld)
-is written but not yet tried on a real Alma box.
+Works on Debian 11+ / Ubuntu 22.04+, Raspberry Pi OS (Bookworm or newer, 32- or 64-bit)
+and AlmaLinux / Rocky 8 and 9 (lighttpd comes from EPEL there; on AlmaLinux 8 the
+installer adds Python 3.12 from AppStream alongside the stock 3.6, which is too old for
+aiohttp). Uses only distro packages plus `aiohttp` from PyPI (if pip can't get it, the
+installer falls back to the distro's `python3-aiohttp` on Debian-family systems). It has
+been run on AlmaLinux 8/9 and Ubuntu 24.04; see [Raspberry Pi](#raspberry-pi) for the Pi.
 
 ```bash
 git clone https://github.com/<you>/serial-console-web.git
@@ -286,6 +287,46 @@ second person who clicks the port sees "In use by alice from 10.1.2.3 for 12m" a
 (confirmed; alice is told and switched to read-only). The controller can also
 **Release control**. When the last tab closes, the port is closed and unlocked.
 Turn watching or takeover off in the settings if you'd rather have a hard lock.
+
+## Raspberry Pi
+
+A Raspberry Pi 4 or 5 (or a 3 or Zero 2 W for light use) makes a fine pocket console
+server. USB serial adapters, IPMI, SSH, the login page and the System page work exactly
+as on a mini PC.
+
+1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In its settings, set
+   a hostname, a user name and password, and turn on SSH. That user is in the `sudo`
+   group, so it can log in to the web page as an admin.
+2. `sudo apt install -y git`, clone the repository and run `sudo ./install.sh` as above.
+
+Pi-specific notes:
+
+* **One Ethernet port.** For the Copper ports page you need a second port: either use
+  Wi-Fi as the uplink and the built-in port for the BMC, or add a USB Ethernet adapter
+  (it shows up as `eth1` or `enx…`). Raspberry Pi OS uses NetworkManager since Bookworm,
+  so the page works out of the box.
+* **Shut down vs. power.** After **Shut down**, a Pi 5 starts again when you press its
+  power button; a Pi 4 or older needs its power unplugged and plugged back in. Still use
+  Shut down rather than pulling the plug, to protect the SD card.
+* **Storage and power.** Use a good SD card (A1/A2) or boot from a USB SSD, and the
+  official power supply. With more than three or four adapters, use a powered USB hub.
+  If the card worries you, turn off session logs (`WEBCONSOLE_LOG_DIR=`).
+* **The GPIO UART is 3.3 V, not RS-232.** Pins 8 (TX) and 10 (RX) can talk to 3.3 V
+  TTL consoles directly. RS-232 console ports (Sun, Cisco and most switches) use up to
+  ±12 V, which destroys the Pi, so you need a MAX3232 level-shifter board in between. A
+  USB serial adapter is simpler. To use the UART anyway:
+  1. `sudo raspi-config` > Interface Options > Serial Port: login shell **No**, serial
+     hardware **Yes**, then reboot.
+  2. Add `/dev/serial0` to `WEBCONSOLE_PORT_GLOBS` in `/etc/webconsole/webconsole.env`
+     and `sudo systemctl restart webconsole`. `serial0` always points at the GPIO UART,
+     whichever device it is on that model. On a Pi 3, 4 or Zero W that is the "mini UART",
+     which has no parity support and whose speed depends on the CPU clock; adding `dtoverlay=disable-bt`
+     to `/boot/firmware/config.txt` swaps in the full UART.
+* **32-bit or older Pis.** 32-bit Raspberry Pi OS on a Pi 2 or newer works the same.
+  On a Pi Zero or Pi 1 the installer uses piwheels.org or the distro's aiohttp package.
+
+So far this has been tested on emulated 64-bit and 32-bit ARM (end-to-end serial test
+and Linux-account login), not yet on a real Pi.
 
 ## Sun SPARC notes
 
