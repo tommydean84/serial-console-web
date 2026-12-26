@@ -46,7 +46,7 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **A normal user account** to log in to the web page with (root can't), in the `wheel`
   or `sudo` group for admin rights. See [Users](#users).
 * **NetworkManager**, only for the Ethernet ports page. It's standard on AlmaLinux,
-  Raspberry Pi OS and desktop installs. On a minimal Debian install run
+  Raspberry Pi OS and Debian desktop installs. On a minimal Debian install run
   `sudo apt install network-manager` first; ports listed in `/etc/network/interfaces`
   stay as they are and the others become available to the page. On Ubuntu Server, also
   set `renderer: NetworkManager` in `/etc/netplan/*.yaml` and run `sudo netplan apply`.
