@@ -10,7 +10,7 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
   `by-path` names, USB vendor/product/serial number and optional friendly labels
 * Baud 300 to 4M, 5-8 data bits, none/even/odd/mark/space parity, 1 or 2 stop bits,
-  no / RTS-CTS / XON-XOFF flow control, with presets
+  no / RTS-CTS / XON-XOFF flow control
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
 * DTR / RTS toggles, Enter = CR/CRLF/LF, Backspace = DEL/^H, save session log
@@ -24,7 +24,7 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
 * Unplugging an adapter closes the session cleanly and tells the browser
 * **Network consoles:** IPMI Serial-over-LAN (with power on/off/cycle/reset), SSH and
   telnet sessions run from the box and open in the same terminal tabs and tiled view
-* **Copper ports page:** turn a spare Ethernet port into a DHCP server or give it a
+* **Ethernet ports page:** turn a spare Ethernet port into a DHCP server or give it a
   static address on a BMC's factory subnet, then **Find BMCs** (IPMI discovery on UDP 623)
 * **Logins with Linux accounts** on the box, a **Log out** button and an idle timeout
 * **System page** for admins, for headless boxes: Update & reboot, Update & shut down,
@@ -35,7 +35,7 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
                                                  └── /api, /ws ──▶ Python backend 127.0.0.1:8080
                                                                     ├── /dev/ttyUSB0, ttyUSB1, …
                                                                     ├── ipmitool sol / ssh / telnet
-                                                                    └── nmcli (spare copper ports)
+                                                                    └── nmcli (spare Ethernet ports)
 ```
 
 ## Should I use ser2net?
@@ -96,7 +96,7 @@ You log in with an ordinary Linux account on the box, with its normal password:
 
 | Group | Can do |
 |---|---|
-| `webconsole-users` | use consoles, network consoles and the copper ports page |
+| `webconsole-users` | use consoles, network consoles and the Ethernet ports page |
 | `wheel` (AlmaLinux) or `sudo` (Debian) | all of that, plus the **System** page (update, reboot, shut down) |
 
 ```bash
@@ -246,9 +246,9 @@ On Windows, PuTTY's Connection > SSH > Tunnels (dynamic port 1080) does the same
 Old Java-only KVM viewers are the exception; for those a remote desktop on a machine
 with Java is still the easiest route.
 
-## Copper ports: reaching a BMC on a direct cable
+## Ethernet ports: reaching a BMC on a direct cable
 
-**Copper ports** (top right of the start page) lists the box's wired Ethernet ports.
+**Ethernet ports** (top right of the start page) lists the box's wired Ethernet ports.
 The port with the default route, which is how you reach the box, is shown but never
 changed. For each spare port pick a mode and press **Apply**:
 
@@ -301,7 +301,7 @@ as on a mini PC.
 
 Pi-specific notes:
 
-* **One Ethernet port.** For the Copper ports page you need a second port: either use
+* **One Ethernet port.** For the Ethernet ports page you need a second port: either use
   Wi-Fi as the uplink and the built-in port for the BMC, or add a USB Ethernet adapter
   (it shows up as `eth1` or `enx…`). Raspberry Pi OS uses NetworkManager since Bookworm,
   so the page works out of the box.
@@ -405,7 +405,7 @@ console-server access.
 | "not in a group allowed to log in" | `sudo usermod -aG webconsole-users <name>` (takes effect at the next login) |
 | Right password still refused | Account locked by faillock after failed tries: `faillock --user <name>`, `faillock --user <name> --reset` |
 | System buttons say "Access denied" / "Interactive authentication required" | polkit rule missing: `ls /etc/polkit-1/rules.d/50-webconsole-system.rules`, then `systemctl restart polkit` |
-| Copper ports page is read-only | NetworkManager isn't installed or the polkit rule is missing; rerun `install.sh` |
+| Ethernet ports page is read-only | NetworkManager isn't installed or the polkit rule is missing; rerun `install.sh` |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
 
@@ -425,11 +425,11 @@ Layout:
 ```
 webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK;
                    channels.py = serial + pseudo-terminal sessions; targets.py = IPMI/SSH/telnet;
-                   netctl.py = copper port helper (nmcli, RMCP discovery);
+                   netctl.py = Ethernet ports helper (nmcli, RMCP discovery);
                    auth.py = logins and sessions; authhelper.py + pamauth.py = root PAM
                    check; system.py = update/reboot/shut down
 static/            Web UI. index.html = port list + network consoles, term.html = one
-                   terminal, multi.html = tiled consoles with broadcast, net.html = copper ports,
+                   terminal, multi.html = tiled consoles with broadcast, net.html = Ethernet ports,
                    login.html, system.html = update/reboot/shut down
 static/vendor/     xterm.js 6.0 + fit addon (MIT), bundled for offline use
 deploy/            lighttpd config, systemd units, polkit rules, PAM files, default settings

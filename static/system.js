@@ -74,7 +74,7 @@
   });
 
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
-    $("who").textContent = m.user;
+    $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
     if (!m.system) {
       document.querySelector("main").innerHTML = '<section class="panel"><p class="error">Only administrators (members of wheel or sudo) can use this page.</p><p><a href="./">Back to the consoles</a></p></section>';

@@ -10,24 +10,13 @@
 <body class="index">
 <header>
   <h1>Console Server <span id="hostname" class="muted"></span></h1>
-  <nav class="who"><a href="net.html" id="net-link" hidden>Copper ports</a> <a href="system.html" id="system-link" hidden>System</a> <span id="who"></span> <a href="#" data-logout id="logout-link" hidden>Log out</a></nav>
+  <nav class="who"><a href="net.html" id="net-link" hidden>Ethernet ports</a> <a href="system.html" id="system-link" hidden>System</a> <span id="who"></span> <a href="#" data-logout id="logout-link" hidden>Log out</a></nav>
 </header>
 
 <main>
   <section class="panel" id="settings-panel">
     <h2>Connection settings</h2>
     <div class="form-row">
-      <label>Preset
-        <select id="preset">
-          <option value="">Custom</option>
-          <option value="9600,8,none,1,none">Sun SPARC / Solaris OBP (9600 8N1)</option>
-          <option value="9600,8,none,1,none">Cisco / Arista / Juniper (9600 8N1)</option>
-          <option value="115200,8,none,1,none">Modern gear (115200 8N1)</option>
-          <option value="38400,8,none,1,none">38400 8N1</option>
-          <option value="19200,8,none,1,none">19200 8N1</option>
-          <option value="9600,7,even,1,none">Legacy 7E1 (9600)</option>
-        </select>
-      </label>
       <label>Baud <select id="baud"></select></label>
       <label>Data bits <select id="data_bits"></select></label>
       <label>Parity <select id="parity"></select></label>
@@ -47,6 +36,8 @@
     <div class="panel-head">
       <h2>Serial ports</h2>
       <span class="multi-bar">
+        <button id="select-all" class="secondary" title="Tick every serial port">Select all</button>
+        <button id="select-none" class="secondary" title="Untick every serial port">Deselect all</button>
         <button id="open-multi" disabled title="Open the ticked ports tiled in one tab, with broadcast typing">Open selected together</button>
         <button id="refresh" class="secondary">Refresh</button>
       </span>

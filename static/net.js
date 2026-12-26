@@ -1,4 +1,4 @@
-// Copper port helper page.
+// Ethernet ports helper page.
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -149,7 +149,7 @@
   });
 
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
-    $("who").textContent = m.user;
+    $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
   });
   load();

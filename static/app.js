@@ -43,15 +43,6 @@
     FIELDS.forEach(function (f) { if (s[f] != null) $(f).value = String(s[f]); });
   }
 
-  function syncPreset() {
-    var v = FIELDS.map(function (f) { return $(f).value; }).join(",");
-    var sel = $("preset");
-    sel.value = "";
-    for (var i = 0; i < sel.options.length; i++) {
-      if (sel.options[i].value === v) { sel.selectedIndex = i; break; }
-    }
-  }
-
   function openTerminal(port, mode) {
     var p = new URLSearchParams(currentSettings());
     p.set("port", port);
@@ -147,20 +138,23 @@
     setTimeout(refresh, 1200);
   });
   $("refresh").addEventListener("click", refresh);
-  $("preset").addEventListener("change", function () {
-    var v = this.value;
-    if (!v) return;
-    v.split(",").forEach(function (x, i) { $(FIELDS[i]).value = x; });
-    saveSettings();
-  });
   FIELDS.forEach(function (f) {
-    $(f).addEventListener("change", function () { saveSettings(); syncPreset(); });
+    $(f).addEventListener("change", saveSettings);
   });
+  // Select all / Deselect all: serial ports only (network consoles keep their ticks)
+  function selectPorts(on) {
+    Array.prototype.forEach.call(document.querySelectorAll("#ports .port-select"), function (cb) {
+      cb.checked = on;
+      if (on) selected[cb.value] = true; else delete selected[cb.value];
+    });
+    updateMulti();
+  }
+  $("select-all").addEventListener("click", function () { selectPorts(true); });
+  $("select-none").addEventListener("click", function () { selectPorts(false); });
 
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     meta = m;
     $("hostname").textContent = "on " + m.hostname;
-    $("who").textContent = m.user;
     window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago };
     if (m.net) $("net-link").hidden = false;
     if (m.system) $("system-link").hidden = false;
@@ -173,7 +167,6 @@
     fill($("parity"), m.parities, m.parities.map(function (p) { return p[0].toUpperCase() + p.slice(1); }));
     fill($("stop_bits"), m.stop_bits);
     loadSettings();
-    syncPreset();
     refresh();
     setInterval(function () { if (!document.hidden) refresh(); }, 3000);
   }).catch(function (e) {

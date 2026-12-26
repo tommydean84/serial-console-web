@@ -25,7 +25,7 @@ if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
     apt-get install -y -q lighttpd python3 python3-venv openssl
-    # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the copper port page
+    # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the Ethernet ports page
     apt-get install -y -q ipmitool openssh-client iproute2
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
@@ -178,7 +178,7 @@ systemd-tmpfiles --create /etc/tmpfiles.d/webconsole-lighttpd.conf
 command -v restorecon >/dev/null && restorecon -R /var/log/lighttpd /var/cache/lighttpd 2>/dev/null || true
 lighttpd -tt -f /etc/lighttpd/lighttpd.conf
 
-# ---------------------------------------------------------------- copper port helper
+# ---------------------------------------------------------------- Ethernet ports helper
 # Let the unprivileged service user manage NetworkManager connections (used
 # only for the spare ports; the backend refuses to touch the default-route port).
 if command -v nmcli >/dev/null; then
@@ -192,7 +192,7 @@ if command -v nmcli >/dev/null; then
         install -m 0644 "$SRC/deploy/polkit/50-webconsole-networkmanager.pkla" /etc/polkit-1/localauthority/50-local.d/
     fi
 else
-    echo "NetworkManager not found: the Copper ports page will be read-only."
+    echo "NetworkManager not found: the Ethernet ports page will be read-only."
 fi
 
 # ---------------------------------------------------------------- SELinux / firewall (RHEL family)

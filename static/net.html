@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Copper ports · Console Server</title>
+<title>Ethernet ports · Console Server</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="index">
 <header>
-  <h1><a href="./" class="home">Console Server</a> <span class="muted">/ Copper ports</span></h1>
+  <h1><a href="./" class="home">Console Server</a> <span class="muted">/ Ethernet ports</span></h1>
   <nav class="who"><span id="who"></span> <a href="#" data-logout>Log out</a></nav>
 </header>
 
@@ -20,9 +20,9 @@
       Plug a cable from a spare Ethernet port on this box into the device's BMC / management port, then pick a mode:
     </p>
     <ul class="hint">
-      <li><b>DHCP server</b>: this box hands out addresses on that port. Best for BMCs set to DHCP (HPE iLO and Supermicro default to it). The address it got shows up under "DHCP leases".</li>
+      <li><b>DHCP server</b>: this box hands out addresses on that port. The address it got shows up under "DHCP leases".</li>
       <li><b>Static IP</b>: put this port on the BMC's own subnet when it has a fixed address. Common factory defaults: Dell iDRAC 192.168.0.120 (use 192.168.0.1/24 here), Lenovo XCC 192.168.70.125 (use 192.168.70.1/24). You can list several addresses separated by commas.</li>
-      <li><b>DHCP client</b>: when the port goes into a management switch that already has a DHCP server.</li>
+      <li><b>DHCP client</b>: when the port connects to a device that already has a DHCP server.</li>
     </ul>
     <p class="hint">Then use <b>Find BMCs</b>: it asks every address on that subnet for an IPMI reply (UDP 623), and lists anything else that answered too. The port carrying this box's own network connection is never changed.</p>
   </section>

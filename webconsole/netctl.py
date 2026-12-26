@@ -1,4 +1,4 @@
-"""Copper port helper: set up a spare Ethernet port for reaching BMCs.
+"""Ethernet ports helper: set up a spare Ethernet port for reaching BMCs.
 
 Uses NetworkManager (nmcli) through a polkit rule that lets the service user
 manage connections, so the backend itself stays unprivileged. Each managed
