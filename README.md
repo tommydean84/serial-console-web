@@ -201,6 +201,31 @@ Each pane also has its own log file name box, **Save log** and **Clear**; the to
 **Save all logs** (one file per pane) and **Clear all**. BREAK is never broadcast; it's
 always per pane.
 
+## Special keys
+
+Every key goes to the device as is: Ctrl+C, Ctrl+Z, Ctrl+], Ctrl+\\, Esc, Tab,
+arrows, Alt+key. Over telnet, the console server's own telnet client uses Ctrl+^ as its
+escape key instead of Ctrl+], so Ctrl+] reaches the device; SSH consoles have escapes
+turned off. Exceptions:
+
+* **Keys the browser keeps for itself**, such as Ctrl+W (close tab), Ctrl+T and Ctrl+N,
+  never reach the page. Ctrl+W is "delete word" on Cisco and Linux shells, so use
+  Ctrl+Backspace or Esc then Backspace instead. If you press it by mistake while in
+  control, the browser asks before closing the tab.
+* **IPMI consoles:** ipmitool treats `~` at the start of a line as its escape (`~.`
+  disconnects, `~B` is BREAK). Type `~~` to send a single `~` there.
+* The keyboard's Break key doesn't send a serial BREAK; use the **Send BREAK** button.
+
+**Why a separate Solaris alternate break?** A real BREAK is a line condition, not a
+character, and some paths can't carry it (some USB adapters, terminal servers, SSH).
+Many Sun sites also turn real BREAK off because a console cable being unplugged or a
+terminal server rebooting can look like a BREAK and halt a production server. Solaris
+offers an alternate break instead: Enter, `~`, Ctrl+B typed less than half a second
+apart, and only if enabled (`KEYBOARD_ABORT=alternate` in `/etc/default/kbd`, then
+`kbd -i`). The **Alt BREAK** button sends that sequence with the right timing. On a Sun
+with ILOM/ALOM, `#.` at the start of a line goes from the host console back to the
+service processor.
+
 ## Logs and scripts
 
 * **Save log** downloads everything the tab received since it opened (newest 5 MB),

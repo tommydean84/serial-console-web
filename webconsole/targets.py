@@ -229,7 +229,8 @@ def make_channel(t, state_dir):
             return [b"~B"] if last in (b"\r", b"\n") else [b"\r", b"~B"]
         return PtyChannel("ipmi", argv, child_env(state_dir, extra), break_seq=brk, quit_seq=b"\r~.")
     if kind == "ssh":
-        argv = ["ssh", "-p", str(t["port"]), "-o", "ServerAliveInterval=30",
+        # -e none: no "~." style escapes, so every key goes to the device
+        argv = ["ssh", "-e", "none", "-p", str(t["port"]), "-o", "ServerAliveInterval=30",
                 "-o", "ConnectTimeout=15"]
         if t.get("ignore_hostkey"):
             argv += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
@@ -242,11 +243,13 @@ def make_channel(t, state_dir):
         argv += ["-l", t["user"], "--", t["host"]]
         return PtyChannel("ssh", argv, child_env(state_dir))
     if kind == "telnet":
-        argv = ["telnet", t["host"], str(t["port"])]
+        # Move the telnet client's escape key from Ctrl-] (which people type at
+        # network gear, e.g. to leave a nested telnet) to Ctrl-^, which nobody does.
+        argv = ["telnet", "-e", "^^", t["host"], str(t["port"])]
 
         def brk(last):
-            return [b"\x1d", b"send brk\r"]   # Ctrl-] enters telnet's command mode
-        return PtyChannel("telnet", argv, child_env(state_dir), break_seq=brk, quit_seq=b"\x1dquit\r")
+            return [b"\x1e", b"send brk\r"]   # escape key, then telnet's "send brk"
+        return PtyChannel("telnet", argv, child_env(state_dir), break_seq=brk, quit_seq=b"\x1equit\r")
     raise TargetError("unknown kind")
 
 
