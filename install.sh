@@ -2,11 +2,23 @@
 # Install webconsole on Debian 11+/Ubuntu 22.04+/Raspberry Pi OS or AlmaLinux/Rocky/RHEL 8+.
 # Run from the repository directory:  sudo ./install.sh
 # Safe to re-run for upgrades; it keeps your users, certificate and settings.
+# Checks the box first and stops before changing anything if it finds a
+# conflict (another web server, an existing lighttpd site, ...); --force overrides.
 set -euo pipefail
 
 PREFIX=/opt/webconsole
 ETC=/etc/webconsole
 SRC=$(cd "$(dirname "$0")" && pwd)
+
+FORCE=0
+for a in "$@"; do
+    case "$a" in
+        --force) FORCE=1 ;;
+        -h|--help) echo "Usage: sudo $0 [--force]"
+                   echo "  --force  install even if the pre-flight checks find a problem"; exit 0 ;;
+        *) echo "Unknown option: $a (try --help)"; exit 1 ;;
+    esac
+done
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo $0)"; exit 1; }
 . /etc/os-release
@@ -17,6 +29,96 @@ if [ -r /proc/device-tree/model ] && grep -qa "Raspberry Pi" /proc/device-tree/m
     PI_MODEL=$(tr -d '\0' < /proc/device-tree/model)
 fi
 echo "Installing on ${PRETTY_NAME:-$ID} ($(uname -m))${PI_MODEL:+, $PI_MODEL}"
+
+# ---------------------------------------------------------------- pre-flight checks
+# Nothing has been changed yet. Problems that would break this box or another
+# service stop the install (override with --force); others are warnings.
+say "Checking this box"
+PROBLEMS=0
+problem() { echo "  PROBLEM: $*"; PROBLEMS=$((PROBLEMS + 1)); }
+warn() { echo "  warning: $*"; }
+svc_on() { systemctl is-enabled "$1" >/dev/null 2>&1 || systemctl is-active "$1" >/dev/null 2>&1; }
+# Name of the program listening on a TCP port ("?" if it can't be told), or empty.
+listener() {
+    command -v ss >/dev/null || return 0
+    local out name
+    out=$(ss -ltnpH "sport = :$1" 2>/dev/null || true)
+    [ -n "$out" ] || return 0
+    name=$(printf '%s\n' "$out" | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true)
+    echo "${name:-?}"
+}
+
+# Supported systems
+VMAJ=${VERSION_ID%%.*}
+case " ${ID:-} ${ID_LIKE:-} " in
+    *" ubuntu "*)  [ "${ID}" != ubuntu ] || [ "${VMAJ:-0}" -ge 22 ] || problem "Ubuntu ${VERSION_ID} is too old (need 22.04 or newer)" ;;
+    *" debian "*|*" raspbian "*) [ "${VMAJ:-99}" -ge 11 ] || problem "${PRETTY_NAME} is too old (need Debian 11 or newer)" ;;
+    *" rhel "*|*" fedora "*|*" centos "*) [ "${ID}" = fedora ] || [ "${VMAJ:-0}" -ge 8 ] || problem "${PRETTY_NAME} is too old (need version 8 or newer)" ;;
+    *) problem "${PRETTY_NAME:-this system} is not a supported distribution (Debian, Ubuntu, Raspberry Pi OS, AlmaLinux/Rocky/RHEL)" ;;
+esac
+[ -d /run/systemd/system ] || problem "systemd is not running (containers and WSL without systemd are not supported)"
+
+# Other web servers would fight lighttpd for ports 80 and 443
+for ws in apache2 httpd nginx caddy; do
+    if svc_on "$ws"; then problem "$ws is installed and enabled; it uses ports 80/443 too. Stop and disable it, or use a dedicated box"; fi
+done
+for port in 80 443; do
+    who=$(listener "$port")
+    if [ "$who" = "?" ] && svc_on lighttpd; then who=lighttpd; fi
+    if [ -n "$who" ] && [ "$who" != lighttpd ]; then
+        problem "port $port is already used by another program ($who)"
+    fi
+done
+
+# An existing lighttpd that serves other sites would be taken over
+OURS=
+[ -f /etc/lighttpd/conf-available/50-webconsole.conf ] || [ -f /etc/lighttpd/conf.d/webconsole.conf ] && OURS=1
+if [ -z "$OURS" ] && command -v lighttpd >/dev/null && svc_on lighttpd; then
+    problem "lighttpd is already installed and running here. webconsole takes over its ports 80/443 and document root, which would replace any site it serves. Use a dedicated box, or --force if lighttpd serves nothing else"
+fi
+
+# The service account
+if id webconsole >/dev/null 2>&1 && [ "$(id -u webconsole)" -ge 1000 ]; then
+    problem "a regular user account named 'webconsole' already exists; the installer needs that name for its service account"
+fi
+
+# Backend port (127.0.0.1 only). Keep the configured one; on a first install
+# move off 8080 if something else already uses it.
+BACKEND_PORT=$(sed -n 's/^WEBCONSOLE_PORT=\([0-9]*\).*/\1/p' /etc/webconsole/webconsole.env 2>/dev/null | tail -1 || true)
+BACKEND_PORT=${BACKEND_PORT:-8080}
+who=$(listener "$BACKEND_PORT")
+if [ -n "$who" ] && ! systemctl is-active webconsole >/dev/null 2>&1; then
+    for p in $(seq 8081 8099); do
+        if [ -z "$(listener "$p")" ]; then
+            warn "port $BACKEND_PORT is used by another program ($who); the backend will use 127.0.0.1:$p instead"
+            BACKEND_PORT=$p; break
+        fi
+    done
+fi
+
+# Things that commonly grab USB serial adapters (not fatal)
+if command -v brltty >/dev/null || dpkg -s brltty >/dev/null 2>&1; then
+    warn "brltty (braille display support) is installed and can claim CH340/FTDI adapters so they never show up. Remove the brltty package unless you use a braille display"
+fi
+if svc_on ModemManager; then
+    warn "ModemManager is running and may probe /dev/ttyACM* ports. If a port is 'in use by another program': systemctl disable --now ModemManager"
+fi
+if systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' 2>/dev/null | grep -q .; then
+    warn "a login prompt (serial-getty) is running on a USB serial port: $(systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' | awk '{print $1}' | xargs)"
+fi
+
+if [ "$PROBLEMS" -gt 0 ]; then
+    if [ "$FORCE" = 1 ]; then
+        echo "  Continuing anyway (--force)."
+    else
+        echo
+        echo "Stopped before changing anything: $PROBLEMS problem(s) above."
+        echo "Fix them and run the installer again, or use --force if you are sure."
+        exit 1
+    fi
+else
+    echo "  OK"
+fi
 
 # ---------------------------------------------------------------- packages
 say "Installing packages"
@@ -122,6 +224,7 @@ install -m 0644 "$SRC/deploy/etc/aliases.json.example" "$ETC/aliases.json.exampl
 if [ -f "$ETC/htpasswd" ]; then
     mv -f "$ETC/htpasswd" "$ETC/htpasswd.retired"   # basic auth is gone since 0.4.0
 fi
+sed -i "s/^WEBCONSOLE_PORT=.*/WEBCONSOLE_PORT=$BACKEND_PORT/" "$ETC/webconsole.env"
 # Settings added in 0.4.0, appended to an existing env file.
 grep -q '^WEBCONSOLE_AUTH=' "$ETC/webconsole.env" || \
     sed -n '/^# ---- Logins/,$p' "$SRC/deploy/etc/webconsole.env" >> "$ETC/webconsole.env"
@@ -157,13 +260,15 @@ chmod 0640 "$ETC/tls/webconsole.key"
 # ---------------------------------------------------------------- lighttpd
 say "Configuring lighttpd"
 if [ "$FAMILY" = debian ]; then
-    install -m 0644 "$SRC/deploy/lighttpd/webconsole.conf" /etc/lighttpd/conf-available/50-webconsole.conf
+    sed "s/\"port\" => 8080/\"port\" => $BACKEND_PORT/" "$SRC/deploy/lighttpd/webconsole.conf" > /etc/lighttpd/conf-available/50-webconsole.conf
+    chmod 0644 /etc/lighttpd/conf-available/50-webconsole.conf
     lighty-enable-mod webconsole >/dev/null 2>&1 || true
     # The stock "unconfigured" page config would fight over the docroot
     lighty-disable-mod unconfigured >/dev/null 2>&1 || true
 else
     mkdir -p /etc/lighttpd/conf.d
-    install -m 0644 "$SRC/deploy/lighttpd/webconsole.conf" /etc/lighttpd/conf.d/webconsole.conf
+    sed "s/\"port\" => 8080/\"port\" => $BACKEND_PORT/" "$SRC/deploy/lighttpd/webconsole.conf" > /etc/lighttpd/conf.d/webconsole.conf
+    chmod 0644 /etc/lighttpd/conf.d/webconsole.conf
     grep -q 'conf.d/webconsole.conf' /etc/lighttpd/lighttpd.conf || \
         echo 'include "/etc/lighttpd/conf.d/webconsole.conf"' >> /etc/lighttpd/lighttpd.conf
 fi

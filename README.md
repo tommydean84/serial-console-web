@@ -44,6 +44,13 @@ cd serial-console-web
 sudo ./install.sh
 ```
 
+Before changing anything, the installer checks the box and stops if something would
+clash: an unsupported system, another web server on ports 80/443, an existing lighttpd
+serving other sites, or a user already called `webconsole`. It moves the backend off
+port 8080 if that's taken, and warns about software that grabs USB serial adapters
+(brltty, ModemManager). It's meant for a box dedicated to this job; `--force` skips
+the stops if you know what you're doing.
+
 The installer sets up lighttpd with a self-signed certificate, the app in
 `/opt/webconsole`, settings in `/etc/webconsole/webconsole.env`, the systemd services,
 and on AlmaLinux the SELinux and firewalld rules. Re-run it to upgrade; your settings
