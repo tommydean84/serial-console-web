@@ -50,7 +50,7 @@
   function cleanName(name, id) {
     name = String(name || "").trim().replace(/[\/\\:*?"<>|\x00-\x1f]+/g, "_").replace(/^\.+/, "");
     if (!name) name = defaultName(id);
-    if (!/\.[A-Za-z0-9]{1,5}$/.test(name)) name += ".log";
+    if (!/\.log$/i.test(name)) name += ".log";
     return name;
   }
   // The name typed into a log name box is remembered per port/connection.
@@ -61,7 +61,8 @@
   }
   function bindNameBox(input, id) {
     input.value = loadName(id);
-    input.placeholder = shortId(id) + "-<date>-<time>.log";
+    input.placeholder = "Log name (optional)";
+    input.title = "Name for Save log; .log is added for you. Leave empty for " + shortId(id) + "-<date>-<time>.log. Remembered for this port.";
     input.addEventListener("change", function () { storeName(id, input.value.trim()); });
   }
 

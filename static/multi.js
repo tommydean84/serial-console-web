@@ -40,7 +40,7 @@
         '<span class="badge pane-role"></span>' +
         '<span class="badge pane-conn"></span>' +
         '<span class="tb-spacer"></span>' +
-        '<input class="logname pane-logname" title="File name for this pane\'s Save log (remembered for this port)">' +
+        '<input class="logname pane-logname">' +
         '<button class="secondary pane-save" title="Download everything this pane received">Save log</button>' +
         '<button class="secondary pane-clear" title="Clear this pane\'s screen">Clear</button>' +
         '<button class="danger pane-break" title="Send BREAK (500 ms)">BREAK</button>' +

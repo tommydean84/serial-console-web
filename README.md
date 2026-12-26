@@ -207,7 +207,7 @@ always per pane.
   with ANSI colour codes removed. Options > Timestamps adds the arrival time to each
   line. **Clear screen** only clears the screen; the saved log still has everything.
 * **Log file name:** type a name in the box next to Save log, e.g. `core-sw1 upgrade`.
-  `.log` is added if there's no extension, and the name is remembered for that port in
+  `.log` is always added for you, and the name is remembered for that port in
   that browser. Leave it empty for `<port>-<date>-<time>.log`. Press Enter in the box
   to save straight away.
 * **Upload script…** sends a plain text file (up to 1 MB) one line at a time, each line
