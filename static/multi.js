@@ -192,6 +192,10 @@
           this.msgTimer = setTimeout(function () { self.msg(null); }, 5000);
         }
         break;
+      case "auth":
+        this.closedByServer = true;
+        window.WCLogin();
+        break;
       case "busy":
         this.closedByServer = true;
         var html = esc(m.message);
@@ -313,7 +317,7 @@
   });
   window.addEventListener("resize", fitAll);
   window.addEventListener("beforeunload", function (e) {
-    if (panes.some(function (p) { return p.role === "control"; })) { e.preventDefault(); e.returnValue = ""; }
+    if (!window.WCLeaving && panes.some(function (p) { return p.role === "control"; })) { e.preventDefault(); e.returnValue = ""; }
   });
 
   if (!portIds.length) {

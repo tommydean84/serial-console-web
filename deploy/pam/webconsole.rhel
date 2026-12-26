@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Web console logins (checked by webconsole-auth@.service)
+auth       include      password-auth
+account    include      password-auth

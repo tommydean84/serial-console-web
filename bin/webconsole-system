@@ -1,0 +1,66 @@
+#!/bin/bash
+# Runs as root from webconsole-system@<action>.service, started by the web
+# console for administrators. Actions: check update update-reboot
+# update-poweroff reboot poweroff. Output goes to /var/log/webconsole/system.log.
+set -uo pipefail
+action=${1:-}
+LOG=/var/log/webconsole/system.log
+mkdir -p /var/log/webconsole
+touch "$LOG"; chmod 0644 "$LOG"
+exec >>"$LOG" 2>&1
+
+stamp() { echo; echo "=== $(date '+%Y-%m-%d %H:%M:%S') $* ==="; }
+
+check_updates() {
+    if command -v dnf >/dev/null; then
+        dnf -q check-update --refresh; rc=$?
+        # 100 = updates available, 0 = none
+        [ $rc -eq 0 ] && echo "No updates available."
+        [ $rc -eq 100 ] && rc=0
+        return $rc
+    elif command -v apt-get >/dev/null; then
+        apt-get update -q || return 1
+        n=$(apt-get -s -q upgrade | grep -c '^Inst ')
+        apt-get -s -q upgrade | grep '^Inst ' | cut -d' ' -f2-3
+        echo "$n package(s) can be upgraded."
+    fi
+}
+
+install_updates() {
+    if command -v dnf >/dev/null; then
+        dnf -y upgrade --refresh
+    elif command -v apt-get >/dev/null; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -q && apt-get -y -q \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade \
+            && apt-get -y -q autoremove
+    else
+        echo "No dnf or apt-get found"; return 1
+    fi
+}
+
+case "$action" in
+    check)
+        stamp "Checking for updates"
+        check_updates; rc=$?
+        stamp "Check finished (exit $rc)" ;;
+    update|update-reboot|update-poweroff)
+        stamp "Installing updates"
+        install_updates; rc=$?
+        stamp "Updates finished (exit $rc)"
+        if [ "$action" != update ]; then
+            if [ $rc -ne 0 ]; then
+                echo "Not going to ${action#update-} because the update failed. Check the messages above."
+                exit $rc
+            fi
+            stamp "Going to ${action#update-} now"
+            sleep 3
+            systemctl "${action#update-}"
+        fi ;;
+    reboot|poweroff)
+        stamp "Going to $action now (requested from the web console)"
+        sleep 3   # let the web page show the answer first
+        systemctl "$action" ;;
+    *)
+        echo "unknown action: $action"; exit 2 ;;
+esac

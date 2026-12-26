@@ -160,9 +160,12 @@
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     meta = m;
     $("hostname").textContent = "on " + m.hostname;
-    $("who").textContent = "Signed in as " + m.user + " (" + m.ip + ")";
+    $("who").textContent = m.user;
     window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago };
     if (m.net) $("net-link").hidden = false;
+    if (m.system) $("system-link").hidden = false;
+    if (m.auth_mode === "pam") $("logout-link").hidden = false;
+    $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     if (m.targets && window.WCTargets) window.WCTargets.start();
     $("footer").textContent = "webconsole " + m.version;
     fill($("baud"), m.baud_rates);

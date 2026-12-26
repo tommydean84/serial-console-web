@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System · Console Server</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="index">
+<header>
+  <h1><a href="./" class="home">Console Server</a> <span class="muted">/ System</span></h1>
+  <nav class="who"><span id="who"></span> <a href="#" data-logout>Log out</a></nav>
+</header>
+<main>
+  <section class="panel">
+    <div class="panel-head">
+      <h2 id="host">This box</h2>
+      <span id="state" class="muted"></span>
+    </div>
+    <div class="sys-actions">
+      <div class="sys-group">
+        <h3>Updates</h3>
+        <button data-action="check" class="secondary">Check for updates</button>
+        <button data-action="update" class="secondary">Install updates</button>
+        <button data-action="update-reboot">Update &amp; reboot</button>
+        <button data-action="update-poweroff">Update &amp; shut down</button>
+      </div>
+      <div class="sys-group">
+        <h3>Power</h3>
+        <button data-action="reboot" class="danger">Reboot</button>
+        <button data-action="poweroff" class="danger">Shut down</button>
+      </div>
+    </div>
+    <p class="hint">Open consoles are closed when the box goes down. After <b>Shut down</b>, someone has to press the power button (or use the mini PC's wake-on-LAN / BIOS power-on setting) to bring it back.</p>
+    <p id="msg"></p>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Log</h2><span class="muted">/var/log/webconsole/system.log</span></div>
+    <pre id="log" class="syslog">Loading…</pre>
+  </section>
+</main>
+<footer class="muted" id="footer"></footer>
+<script src="common.js"></script>
+<script src="system.js"></script>
+</body>
+</html>

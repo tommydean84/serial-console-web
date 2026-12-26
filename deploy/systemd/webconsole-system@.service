@@ -1,0 +1,9 @@
+[Unit]
+Description=Console server system action: %i
+Documentation=file:///opt/webconsole/README.md
+# Started by the web console (allowed by polkit rule 50-webconsole-system.rules).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/webconsole-system %i
+TimeoutStartSec=2h

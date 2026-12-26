@@ -26,9 +26,12 @@ Built for testing data-center gear: switches, routers, PDUs and Sun SPARC server
   telnet sessions run from the box and open in the same terminal tabs and tiled view
 * **Copper ports page:** turn a spare Ethernet port into a DHCP server or give it a
   static address on a BMC's factory subnet, then **Find BMCs** (IPMI discovery on UDP 623)
+* **Logins with Linux accounts** on the box, a **Log out** button and an idle timeout
+* **System page** for admins, for headless boxes: Update & reboot, Update & shut down,
+  Reboot, Shut down, Check for updates, with the update log in the browser
 
 ```
- browser ──HTTPS + basic auth──▶ lighttpd :443 ──┬── static UI (/opt/webconsole/static)
+ browser ──────HTTPS──────────▶ lighttpd :443 ──┬── static UI (/opt/webconsole/static)
                                                  └── /api, /ws ──▶ Python backend 127.0.0.1:8080
                                                                     ├── /dev/ttyUSB0, ttyUSB1, …
                                                                     ├── ipmitool sol / ssh / telnet
@@ -76,25 +79,72 @@ The installer:
 1. installs `lighttpd`, `python3`, `openssl` (and EPEL on AlmaLinux)
 2. creates a `webconsole` system user in the `dialout` group (that group owns the serial devices)
 3. copies the app to `/opt/webconsole` with a Python venv
-4. writes `/etc/webconsole/webconsole.env`, a self-signed TLS certificate and an empty user file
-5. enables the lighttpd config and the `webconsole` systemd service
-6. on AlmaLinux: sets SELinux labels/booleans and opens http/https in firewalld
-7. asks for the first username and password
+4. writes `/etc/webconsole/webconsole.env` and a self-signed TLS certificate
+5. sets up logins (group `webconsole-users`, `/etc/pam.d/webconsole`, the login helper)
+   and the System page (helper script, systemd units, a polkit rule)
+6. enables the lighttpd config and the `webconsole` systemd service
+7. on AlmaLinux: sets SELinux labels/booleans and opens http/https in firewalld
 
-Then browse to `https://<box-ip>/`.
+Then browse to `https://<box-ip>/` and log in with a Linux account on the box.
 
-Re-running `install.sh` upgrades the app and keeps your users, certificate and settings.
+Re-running `install.sh` upgrades the app and keeps your certificate and settings.
 
-### Managing users
+### Logins and users
+
+You log in with an ordinary Linux account on the box, with its normal password:
+
+| Group | Can do |
+|---|---|
+| `webconsole-users` | use consoles, network consoles and the copper ports page |
+| `wheel` (AlmaLinux) or `sudo` (Debian) | all of that, plus the **System** page (update, reboot, shut down) |
 
 ```bash
-sudo webconsole-passwd alice      # add or change password
-sudo webconsole-passwd -d alice   # delete
-sudo webconsole-passwd -l         # list
+sudo useradd -m -G webconsole-users alice && sudo passwd alice   # console user
+sudo usermod -aG webconsole-users bob                            # existing account
+sudo usermod -aG wheel carol                                     # admin (sudo on Debian)
+sudo userdel alice                                               # leaver
 ```
 
-Passwords are stored as SHA-512 crypt hashes in `/etc/webconsole/htpasswd`. The
-username shows up in the port list ("in use by alice") and in the logs.
+`root` can never log in to the web page, so on a fresh install with only a root
+account, create a normal user first. A user name shows up in the port list
+("in use by alice") and in the logs. **Log out** is at the top right of each page; a
+login also ends after `WEBCONSOLE_SESSION_IDLE_HOURS` (default 12) without activity
+(an open terminal counts as activity). Logging out closes that login's terminals.
+Restarting the `webconsole` service logs everyone out.
+
+#### Why not HTTP basic auth?
+
+Versions before 0.4 used lighttpd's basic auth with its own password file. Basic auth
+is only the browser's built-in password popup: the browser remembers the password and
+resends it with every request, so there is no real way to log out, and lighttpd can't
+check Linux passwords because that needs root (`/etc/shadow`) and lighttpd runs
+unprivileged. Now the backend shows a login page and asks a tiny root helper
+(`webconsole-auth.socket`, started on demand) to check the password through PAM, the same
+way `login` and `sshd` do. The helper only answers yes or no for members of the groups
+above, never for root, and only to the webconsole service. Because it goes through PAM,
+account lockout (`pam_faillock` on AlmaLinux), expired accounts and LDAP/SSSD users
+work as they do for SSH. Upgrading from 0.3 renames the old password file to
+`/etc/webconsole/htpasswd.retired`.
+
+### System page (update, reboot, shut down)
+
+Admins get a **System** link on the start page. The buttons are:
+
+* **Check for updates**: `dnf check-update` or `apt-get update` plus a dry run
+* **Install updates**: `dnf -y upgrade --refresh` or `apt-get -y full-upgrade`
+* **Update & reboot**, **Update & shut down**: install updates, then reboot or power off
+* **Reboot**, **Shut down**
+
+Each button starts a fixed systemd unit, `webconsole-system@<action>.service`, which
+runs `/usr/local/libexec/webconsole-system` as root. A polkit rule
+(`/etc/polkit-1/rules.d/50-webconsole-system.rules`) lets the service start exactly
+those units and nothing else, so the web service never runs as root. Output goes to
+`/var/log/webconsole/system.log`, which the page shows live. People with open consoles
+get a "going down" note first. The page also shows uptime and whether a reboot is
+needed to finish earlier updates. After **Shut down**, the box stays off until someone
+presses its power button (or you set the BIOS to power on after power loss, or use
+wake-on-LAN). Debian 11's older polkit has no rules.d, so the buttons are refused there.
+Turn the page off with `WEBCONSOLE_ENABLE_SYSTEM=no`.
 
 ### Settings
 
@@ -257,13 +307,18 @@ Turn watching or takeover off in the settings if you'd rather have a hard lock.
 Anyone who can log in here can halt servers and reconfigure switches, so treat it like
 console-server access.
 
-* **Always use HTTPS.** Basic auth sends the password with every request, which is
-  only safe inside TLS. HTTP redirects to HTTPS. To get rid of the browser warning,
+* **Always use HTTPS.** The login page sends the password once, and the session
+  cookie is sent with every request, so both need TLS. HTTP redirects to HTTPS. The
+  cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and requests from other sites
+  are refused. To get rid of the browser warning,
   replace `/etc/webconsole/tls/webconsole.crt` and `.key` with a certificate from your
   internal CA, then `systemctl restart lighttpd`.
-* **The backend listens on 127.0.0.1 only.** lighttpd does the authentication and
-  passes the username to it. Don't change `WEBCONSOLE_HOST` to `0.0.0.0`, as that
-  would skip authentication.
+* **The backend listens on 127.0.0.1 only.** It trusts lighttpd for the client
+  address and for knowing the page came over HTTPS. Don't change `WEBCONSOLE_HOST`
+  to `0.0.0.0`.
+* **Password guessing** is slowed down: each wrong password takes a few seconds, five
+  wrong ones from one address block that address for a minute, and PAM's own lockout
+  rules apply on top.
 * **Limit who can reach it.** On the box (firewalld, AlmaLinux):
   ```bash
   firewall-cmd --permanent --remove-service=http --remove-service=https
@@ -276,8 +331,9 @@ console-server access.
   ```
 * **SSH:** use keys, disable password login, and keep the box patched
   (`unattended-upgrades` on Debian, `dnf-automatic` on AlmaLinux).
-* **Accounts:** give each person their own login so "in use by" and the logs are
-  meaningful. Remove leavers with `webconsole-passwd -d`.
+* **Accounts:** give each person their own Linux account so "in use by" and the logs are
+  meaningful. Only make admins of people who may reboot or update the box. Login
+  attempts are in `journalctl -u webconsole`.
 * **Session logs** in `/var/log/webconsole` can contain passwords typed at login
   prompts (not usually, since devices don't echo them, but some do). Disable
   `WEBCONSOLE_LOG_DIR` if that matters, or rotate and restrict them.
@@ -304,6 +360,10 @@ console-server access.
 | IPMI: "Error: Unable to establish IPMI v2 / RMCP+ session" | Wrong user/password, or try Cipher suite 3 or 17. Check the BMC has IPMI over LAN enabled (often off by default on newer iDRAC/iLO) |
 | IPMI: "SOL payload already active" | Use Power > Clear stuck SOL session, then open the console again |
 | SSH: "no matching key exchange method" | Tick Allow old algorithms; on AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1` |
+| "login service unavailable" | `systemctl status webconsole-auth.socket`; rerun `install.sh` |
+| "not in a group allowed to log in" | `sudo usermod -aG webconsole-users <name>` (takes effect at the next login) |
+| Right password still refused | Account locked by faillock after failed tries: `faillock --user <name>`, `faillock --user <name> --reset` |
+| System buttons say "Access denied" / "Interactive authentication required" | polkit rule missing: `ls /etc/polkit-1/rules.d/50-webconsole-system.rules`, then `systemctl restart polkit` |
 | Copper ports page is read-only | NetworkManager isn't installed or the polkit rule is missing; rerun `install.sh` |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
@@ -312,8 +372,8 @@ Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
 
 ```bash
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
-WEBCONSOLE_LOG_DIR= venv/bin/python -m webconsole --host 0.0.0.0 --port 8080
-# open http://localhost:8080/ (no auth in this mode; the backend serves the UI itself)
+WEBCONSOLE_AUTH=none WEBCONSOLE_LOG_DIR= venv/bin/python -m webconsole --host 0.0.0.0 --port 8080
+# open http://localhost:8080/ (no login in this mode; the backend serves the UI itself)
 
 sudo apt install socat
 venv/bin/python tests/smoke_test.py      # end-to-end test with a virtual serial cable
@@ -324,12 +384,15 @@ Layout:
 ```
 webconsole/        Python backend (aiohttp). serialport.py = termios, locking, BREAK;
                    channels.py = serial + pseudo-terminal sessions; targets.py = IPMI/SSH/telnet;
-                   netctl.py = copper port helper (nmcli, RMCP discovery)
+                   netctl.py = copper port helper (nmcli, RMCP discovery);
+                   auth.py = logins and sessions; authhelper.py + pamauth.py = root PAM
+                   check; system.py = update/reboot/shut down
 static/            Web UI. index.html = port list + network consoles, term.html = one
-                   terminal, multi.html = tiled consoles with broadcast, net.html = copper ports
+                   terminal, multi.html = tiled consoles with broadcast, net.html = copper ports,
+                   login.html, system.html = update/reboot/shut down
 static/vendor/     xterm.js 6.0 + fit addon (MIT), bundled for offline use
-deploy/            lighttpd config, systemd unit, polkit rule, default settings
-bin/               webconsole-passwd helper
+deploy/            lighttpd config, systemd units, polkit rules, PAM files, default settings
+bin/               webconsole-system (root update/reboot script run by systemd)
 install.sh         installer for Debian/Ubuntu and AlmaLinux/Rocky
 ```
 

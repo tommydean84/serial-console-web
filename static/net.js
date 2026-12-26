@@ -149,7 +149,7 @@
   });
 
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
-    $("who").textContent = "Signed in as " + m.user + " (" + m.ip + ")";
+    $("who").textContent = m.user;
     $("footer").textContent = "webconsole " + m.version;
   });
   load();

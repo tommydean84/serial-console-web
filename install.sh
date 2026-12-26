@@ -91,7 +91,11 @@ if ! "$PREFIX/venv/bin/python" -m pip install -q --upgrade -r "$PREFIX/requireme
 fi
 chown -R root:root "$PREFIX"
 chmod -R a+rX "$PREFIX"
-install -m 0755 "$SRC/bin/webconsole-passwd" /usr/local/sbin/webconsole-passwd
+# Root-owned helpers: update/reboot/shutdown runner (started via systemd).
+install -d -m 0755 /usr/local/libexec
+install -m 0755 "$SRC/bin/webconsole-system" /usr/local/libexec/webconsole-system
+# Retired in 0.4.0 (logins now use Linux accounts).
+rm -f /usr/local/sbin/webconsole-passwd
 
 # ---------------------------------------------------------------- config
 say "Writing configuration to $ETC"
@@ -99,9 +103,28 @@ mkdir -p "$ETC/tls"
 [ -f "$ETC/webconsole.env" ] || install -m 0644 "$SRC/deploy/etc/webconsole.env" "$ETC/webconsole.env"
 [ -f "$ETC/aliases.json" ] || echo '{}' > "$ETC/aliases.json"
 install -m 0644 "$SRC/deploy/etc/aliases.json.example" "$ETC/aliases.json.example"
-touch "$ETC/htpasswd"
-chown "root:$LIGHTTPD_USER" "$ETC/htpasswd"
-chmod 0640 "$ETC/htpasswd"
+if [ -f "$ETC/htpasswd" ]; then
+    mv -f "$ETC/htpasswd" "$ETC/htpasswd.retired"   # basic auth is gone since 0.4.0
+fi
+# Settings added in 0.4.0, appended to an existing env file.
+grep -q '^WEBCONSOLE_AUTH=' "$ETC/webconsole.env" || \
+    sed -n '/^# ---- Logins/,$p' "$SRC/deploy/etc/webconsole.env" >> "$ETC/webconsole.env"
+
+# ---------------------------------------------------------------- logins (PAM)
+say "Setting up logins with local Linux accounts"
+getent group webconsole-users >/dev/null || groupadd --system webconsole-users
+install -m 0644 "$SRC/deploy/pam/webconsole.$FAMILY" /etc/pam.d/webconsole
+install -m 0644 "$SRC/deploy/systemd/webconsole-auth.socket" /etc/systemd/system/webconsole-auth.socket
+install -m 0644 "$SRC/deploy/systemd/webconsole-auth@.service" /etc/systemd/system/webconsole-auth@.service
+install -m 0644 "$SRC/deploy/systemd/webconsole-system@.service" /etc/systemd/system/webconsole-system@.service
+mkdir -p /var/log/webconsole
+# Let the service user start exactly these units (update / reboot / shut down).
+if [ -d /etc/polkit-1/rules.d ] || [ -d /usr/share/polkit-1/rules.d ]; then
+    mkdir -p /etc/polkit-1/rules.d
+    install -m 0644 "$SRC/deploy/polkit/50-webconsole-system.rules" /etc/polkit-1/rules.d/
+else
+    echo "polkit rules.d not found (old polkit): the System page buttons will be refused."
+fi
 
 if [ ! -f "$ETC/tls/webconsole.crt" ]; then
     say "Creating self-signed TLS certificate (replace with your own CA's later)"
@@ -181,6 +204,7 @@ fi
 say "Starting services"
 install -m 0644 "$SRC/deploy/systemd/webconsole.service" /etc/systemd/system/webconsole.service
 systemctl daemon-reload
+systemctl enable --now webconsole-auth.socket
 systemctl enable --now webconsole
 systemctl restart webconsole
 systemctl enable lighttpd
@@ -191,18 +215,20 @@ if ! systemctl restart lighttpd; then
     exit 1
 fi
 
-if [ ! -s "$ETC/htpasswd" ]; then
-    say "Create the first web login"
-    if [ -t 0 ]; then
-        read -r -p "Username: " u
-        /usr/local/sbin/webconsole-passwd "$u"
-    else
-        echo "No users yet. Add one with:  sudo webconsole-passwd <username>"
-    fi
+# Who can log in: members of webconsole-users (consoles) and wheel/sudo (also
+# the System page). Root can't log in to the web page.
+ADMINS=$(getent group wheel sudo | cut -d: -f4 | tr ',' ' ' | xargs)
+USERS=$(getent group webconsole-users | cut -d: -f4 | tr ',' ' ' | xargs)
+say "Logins"
+echo "Log in with a Linux account on this box."
+echo "  Administrators (wheel/sudo): ${ADMINS:-none yet}"
+echo "  Console users (webconsole-users): ${USERS:-none yet}"
+if [ -z "$ADMINS$USERS" ]; then
+    echo "  Nobody can log in yet. Add someone with:  sudo usermod -aG webconsole-users <name>"
 fi
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 say "Done. Open https://${IP:-$(hostname)}/ in a browser."
-echo "Add users:   sudo webconsole-passwd <name>"
+echo "Add users:   sudo usermod -aG webconsole-users <name>   (admins: wheel or sudo group)"
 echo "Settings:    $ETC/webconsole.env  (then: systemctl restart webconsole)"
 echo "Logs:        journalctl -u webconsole -f ; session logs in /var/log/webconsole"

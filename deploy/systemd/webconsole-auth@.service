@@ -1,0 +1,25 @@
+[Unit]
+Description=Web console login check (PAM)
+Documentation=file:///opt/webconsole/README.md
+
+[Service]
+# Runs as root because checking Linux passwords needs /etc/shadow. It only
+# answers yes/no for members of the login groups and never for root.
+ExecStart=/opt/webconsole/venv/bin/python -m webconsole.authhelper
+WorkingDirectory=/opt/webconsole
+EnvironmentFile=-/etc/webconsole/webconsole.env
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/run/faillock -/run/faillock -/var/log
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes

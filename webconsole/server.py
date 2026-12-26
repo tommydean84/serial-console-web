@@ -20,7 +20,7 @@ import time
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, netctl
+from . import __version__, auth, netctl, system
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
@@ -71,6 +71,13 @@ class Config(object):
         self.enable_targets = env_bool("WEBCONSOLE_ENABLE_TARGETS", True)
         self.enable_net = env_bool("WEBCONSOLE_ENABLE_NET", True)
         self.net_ifaces = os.environ.get("WEBCONSOLE_NET_IFACES", "").split() or None
+        self.auth_mode = os.environ.get("WEBCONSOLE_AUTH", "pam").strip().lower()
+        if self.auth_mode not in ("pam", "proxy", "none"):
+            self.auth_mode = "pam"
+        self.auth_socket = os.environ.get("WEBCONSOLE_AUTH_SOCKET", "/run/webconsole-auth.sock")
+        self.session_idle = float(os.environ.get("WEBCONSOLE_SESSION_IDLE_HOURS", "12")) * 3600
+        self.proxy_admins = os.environ.get("WEBCONSOLE_PROXY_ADMINS", "").split()
+        self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
 
     def aliases(self):
         try:
@@ -89,6 +96,17 @@ _FWD_RE = re.compile(r'(for|remote_user|proto)=("([^"]*)"|[^;,\s]*)', re.I)
 
 
 def client_identity(request, cfg):
+    sess = request.get("wc_session")
+    if sess and cfg.auth_mode == "pam":
+        return sess["user"], proxy_ip(request, cfg)
+    return proxy_identity(request, cfg)
+
+
+def proxy_ip(request, cfg):
+    return proxy_identity(request, cfg)[1]
+
+
+def proxy_identity(request, cfg):
     user, ip = None, request.remote
     if cfg.trust_proxy and request.remote in ("127.0.0.1", "::1"):
         fwd = request.headers.get("Forwarded", "")
@@ -119,6 +137,7 @@ class Client(object):
         self.role = role  # "control" or "view"
         self.since = time.time()
         self.id = secrets.token_hex(4)
+        self.token = None  # login session that opened this terminal
 
     def info(self):
         return {"id": self.id, "user": self.user, "ip": self.ip,
@@ -319,9 +338,13 @@ async def api_ports(request):
 async def api_meta(request):
     cfg = request.app["hub"].cfg
     user, ip = client_identity(request, cfg)
+    sess = auth.session_of(request) or {}
     return web.json_response({
         "version": __version__,
         "user": user, "ip": ip,
+        "admin": bool(sess.get("admin")),
+        "auth_mode": cfg.auth_mode,
+        "system": cfg.enable_system and bool(sess.get("admin")),
         "hostname": os.uname().nodename,
         "baud_rates": [b for b in BAUD_RATES if b in BAUD_CONST],
         "data_bits": sorted(DATA_BITS), "parities": list(PARITIES),
@@ -453,6 +476,40 @@ async def api_net_scan(request):
         return _json_error(str(e))
 
 
+def _admin_only(request):
+    cfg = request.app["hub"].cfg
+    sess = auth.session_of(request) or {}
+    if not cfg.enable_system:
+        return _json_error("system controls are disabled on this server", 403)
+    if not sess.get("admin"):
+        return _json_error("only administrators (wheel/sudo) can do this", 403)
+    return None
+
+
+async def api_system(request):
+    err = _admin_only(request)
+    if err:
+        return err
+    return web.json_response(await system.status())
+
+
+async def api_system_action(request):
+    err = _admin_only(request)
+    if err:
+        return err
+    action = request.match_info["action"]
+    user, ip = client_identity(request, request.app["hub"].cfg)
+    ok, msg = await system.start(action)
+    log.warning("%s@%s requested system action %s: %s", user, ip, action, msg)
+    if ok and action in ("reboot", "poweroff", "update-reboot", "update-poweroff"):
+        for s in list(request.app["hub"].sessions.values()):
+            note = "The console server is going down (%s by %s)" % (system.ACTIONS[action].lower(), user)
+            if action.startswith("update"):
+                note += " after installing updates"
+            await s.broadcast_status(note)
+    return web.json_response({"ok": ok, "message": msg}, status=200 if ok else 500)
+
+
 async def ws_handler(request):
     hub = request.app["hub"]
     cfg = hub.cfg
@@ -537,6 +594,7 @@ async def ws_handler(request):
                         "message": "%s (%s) took control. You are now watching read-only." % (user, ip)}))
                     log.info("%s@%s took over %s from %s", user, ip, session.label, ctl.user)
             client = Client(ws, user, ip, "view" if mode == "view" else "control")
+        client.token = request.cookies.get(auth.COOKIE)
         await session.add(client)
 
     await session.broadcast_status("%s joined (%s)" % (user, client.role))
@@ -630,9 +688,17 @@ async def no_cache(request, handler):
 
 def make_app(cfg=None):
     cfg = cfg or Config()
-    app = web.Application(middlewares=[no_cache])
+    sessions = auth.Sessions(cfg.session_idle)
+
+    def identity(request):
+        return client_identity(request, cfg)
+    app = web.Application(middlewares=[auth.make_middleware(cfg, sessions, identity), no_cache])
     app["hub"] = Hub(cfg)
+    app["sessions"] = sessions
     r = app.router
+    auth.routes(app, cfg, sessions, identity, log)
+    r.add_get("/api/system", api_system)
+    r.add_post("/api/system/{action}", api_system_action)
     r.add_get("/api/meta", api_meta)
     r.add_get("/api/ports", api_ports)
     r.add_get("/api/targets", api_targets)
@@ -651,7 +717,12 @@ def make_app(cfg=None):
         r.add_get("/", index)
         r.add_static("/", cfg.static_dir, show_index=False)
 
+    async def on_startup(app):
+        app["kicker"] = asyncio.ensure_future(auth.kick_idle_sockets_task(app["hub"], sessions)())
+    app.on_startup.append(on_startup)
+
     async def on_shutdown(app):
+        app["kicker"].cancel()
         for s in list(app["hub"].sessions.values()):
             await s.close("Server shutting down")
     app.on_shutdown.append(on_shutdown)

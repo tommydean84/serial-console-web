@@ -208,6 +208,10 @@
           if (myRole === "control") { sendJSON({ type: "get_lines" }); refit(); }
         }
         break;
+      case "auth":
+        closedByServer = true;
+        window.WCLogin();
+        break;
       case "busy":
         closedByServer = true;
         var s = msg.session;
@@ -280,7 +284,7 @@
   $("opt-timestamps").addEventListener("change", function () { opts.timestamps = this.checked; saveOpts(); });
 
   window.addEventListener("beforeunload", function (e) {
-    if (ws && ws.readyState === 1 && myRole === "control") { e.preventDefault(); e.returnValue = ""; }
+    if (!window.WCLeaving && ws && ws.readyState === 1 && myRole === "control") { e.preventDefault(); e.returnValue = ""; }
   });
 
   // IPMI power menu (only shown for IPMI SOL sessions)

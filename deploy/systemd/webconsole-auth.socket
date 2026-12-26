@@ -1,0 +1,13 @@
+[Unit]
+Description=Web console login check socket
+
+[Socket]
+ListenStream=/run/webconsole-auth.sock
+SocketUser=root
+SocketGroup=webconsole
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

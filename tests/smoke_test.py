@@ -106,7 +106,7 @@ def pty_channel_check():
 def main():
     pty_channel_check()
     socat = subprocess.Popen(["socat", "pty,raw,echo=0,link=" + A, "pty,raw,echo=0,link=" + B])
-    env = dict(os.environ, WEBCONSOLE_PORT_GLOBS=A, WEBCONSOLE_PORT=str(PORT), WEBCONSOLE_LOG_DIR="")
+    env = dict(os.environ, WEBCONSOLE_AUTH="none", WEBCONSOLE_PORT_GLOBS=A, WEBCONSOLE_PORT=str(PORT), WEBCONSOLE_LOG_DIR="")
     srv = subprocess.Popen([sys.executable, "-m", "webconsole"], cwd=ROOT, env=env)
     try:
         time.sleep(1.5)
