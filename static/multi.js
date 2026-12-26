@@ -300,11 +300,13 @@
   function startScript(file) {
     T.readScript(file).then(function (sc) {
       var to = targets();
-      if (!sc.lines.length) { alert(sc.name + " is empty"); return; }
+      if (!sc.lines.length) { alert(sc.name + (sc.comments ? " has only comment lines" : " is empty")); return; }
       if (!to.length) { alert("No Sync pane is in control, so there is nowhere to send the script."); return; }
       if (!confirm("Send " + sc.lines.length + " line" + (sc.lines.length === 1 ? "" : "s") + " from " + sc.name + " to " +
                    to.length + " pane" + (to.length === 1 ? "" : "s") + " (" + to.map(function (p) { return p.session ? p.session.port : p.portId; }).join(", ") +
-                   "), " + opts.lineDelay + " ms apart?\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
+                   "), " + opts.lineDelay + " ms apart?" +
+                   (sc.comments ? "\n(" + sc.comments + " comment line" + (sc.comments === 1 ? "" : "s") + " starting with # skipped)" : "") +
+                   "\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
       sendLines(sc.lines, sc.name + ": ", function (err) {
         if (!err) $("script-progress").textContent = sc.name + ": sent " + sc.lines.length + " lines";
       });

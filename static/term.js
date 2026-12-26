@@ -80,10 +80,12 @@
   }
   function startScript(file) {
     T.readScript(file).then(function (sc) {
-      if (!sc.lines.length) { flash(sc.name + " is empty"); return; }
+      if (!sc.lines.length) { flash(sc.name + (sc.comments ? " has only comment lines" : " is empty")); return; }
       if (myRole !== "control") { flash("Take control first: this tab is read-only.", false, "error"); return; }
       if (!confirm("Send " + sc.lines.length + " line" + (sc.lines.length === 1 ? "" : "s") + " from " + sc.name +
-                   " to " + portId + ", " + opts.lineDelay + " ms apart?\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
+                   " to " + portId + ", " + opts.lineDelay + " ms apart?" +
+                   (sc.comments ? "\n(" + sc.comments + " comment line" + (sc.comments === 1 ? "" : "s") + " starting with # skipped)" : "") +
+                   "\n\nFirst line: " + sc.lines[0].slice(0, 80))) return;
       scriptUI(true, sc.name + ": 0/" + sc.lines.length);
       script = T.runLines(sc.lines, opts.lineDelay, function (line) {
         if (!(ws && ws.readyState === 1 && myRole === "control")) return false;

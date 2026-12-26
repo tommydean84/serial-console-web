@@ -214,7 +214,9 @@ always per pane.
   followed by your Enter setting, with Options > Delay between lines in between (100 ms
   to 2 s). You confirm first, progress shows on the toolbar, and **Stop** halts it. It
   doesn't wait for prompts, so give slow commands a longer delay. Lines are sent as they
-  are, including blank lines and comments. You need control of the console; in the
+  are, including blank lines (which just press Enter), except **comment lines**: a line
+  whose first non-blank character is `#` is skipped, e.g. `# set the hostname`. Comments
+  must be on their own line; a `#` later in a line is sent. You need control of the console; in the
   tiled view the script goes to every Sync pane you control.
 * Separately from these browser downloads, the box itself can log every session to
   `/var/log/webconsole` (`WEBCONSOLE_LOG_DIR`).

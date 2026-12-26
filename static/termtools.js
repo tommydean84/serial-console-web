@@ -74,7 +74,8 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
-  // Read a text file of commands. Returns a promise of {name, lines}.
+  // Read a text file of commands. Returns a promise of {name, lines, comments}.
+  // Lines whose first non-blank character is # are comments and are not sent.
   function readScript(file) {
     return new Promise(function (resolve, reject) {
       if (file.size > 1024 * 1024) { reject(new Error("Script is larger than 1 MB")); return; }
@@ -84,7 +85,8 @@
         var lines = text.split("\n");
         if (lines.length && lines[lines.length - 1] === "") lines.pop();
         if (/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text)) { reject(new Error(file.name + " doesn't look like a text file")); return; }
-        resolve({ name: file.name, lines: lines });
+        var cmds = lines.filter(function (l) { return !/^\s*#/.test(l); });
+        resolve({ name: file.name, lines: cmds, comments: lines.length - cmds.length });
       };
       r.onerror = function () { reject(r.error || new Error("Could not read " + file.name)); };
       r.readAsText(file);
