@@ -209,9 +209,9 @@ escape key instead of Ctrl+], so Ctrl+] reaches the device; SSH consoles have es
 turned off. Exceptions:
 
 * **Keys the browser keeps for itself**, such as Ctrl+W (close tab), Ctrl+T and Ctrl+N,
-  never reach the page. Ctrl+W is "delete word" on Cisco and Linux shells, so use
-  Ctrl+Backspace or Esc then Backspace instead. If you press it by mistake while in
-  control, the browser asks before closing the tab.
+  never reach the page. Ctrl+W is "delete word" on Cisco and Linux shells, so it can't be
+  used from a browser tab. If you press it by mistake while in control, the browser asks
+  before closing the tab.
 * **IPMI consoles:** ipmitool treats `~` at the start of a line as its escape (`~.`
   disconnects, `~B` is BREAK). Type `~~` to send a single `~` there.
 * The keyboard's Break key doesn't send a serial BREAK; use the **Send BREAK** button.
