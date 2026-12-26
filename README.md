@@ -1,11 +1,11 @@
 # serial-console-web
 
-A browser front end for USB serial adapters, BMC consoles and SSH. Plug adapters
-(and a cable to a BMC) into a small Linux box, browse to it, pick a port or device,
-and each connection opens as a full terminal in its own browser tab.
-
-Handy for data-center and network gear: switches, routers, PDUs and Sun SPARC servers
-(including sending a real serial **BREAK** to get to the OBP `ok` prompt).
+Service, test and configure data-center equipment over the LAN from a small, portable
+device such as a mini PC or Raspberry Pi, as an affordable alternative to commercial
+console servers. Plug USB serial adapters (and a network cable to a BMC) into the box,
+take it to the rack, and work on switches, routers, PDUs and servers from your docked
+laptop through a friendly web interface, while you keep multitasking. Each connection
+opens as a full terminal in its own browser tab.
 
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
   `by-path` names, USB details and optional friendly labels
