@@ -1,10 +1,10 @@
 # serial-console-web
 
 A browser front end for USB serial adapters, BMC consoles and SSH. Plug adapters
-(and a cable to a BMC) into a small Linux box on the lab network, browse to it, pick
+(and a cable to a BMC) into a small Linux box on your network, browse to it, pick
 a port or device, and each connection opens as a full terminal in its own browser tab.
 
-Built for testing data-center gear: switches, routers, PDUs and Sun SPARC servers
+Handy for data-center and network gear: switches, routers, PDUs and Sun SPARC servers
 (including sending a real serial **BREAK** to get to the OBP `ok` prompt).
 
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
@@ -342,7 +342,7 @@ Turn watching or takeover off in the settings if you'd rather have a hard lock.
 
 A Raspberry Pi 4 or 5 (or a 3 or Zero 2 W for light use) makes a fine pocket console
 server. USB serial adapters, IPMI, SSH, the login page and the System page work exactly
-as on a mini PC.
+as on any other Linux box.
 
 1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In its settings, set
    a hostname, a user name and password, and turn on SSH. That user is in the `sudo`
@@ -393,7 +393,7 @@ and Linux-account login), not yet on a real Pi.
   the same pinout as a Cisco console, so a standard USB-to-RJ45 rollover cable works.
 * Prefer FTDI-based adapters. Some PL2303 clones send BREAK unreliably or not at all.
 
-## Security notes for the lab VLAN
+## Security notes
 
 Anyone who can log in here can halt servers and reconfigure switches, so treat it like
 console-server access.
