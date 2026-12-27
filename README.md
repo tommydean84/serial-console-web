@@ -184,8 +184,8 @@ opens it once; **Save** keeps it in the list.
 
 **Presets** fill in the form for common gear, mostly storage service ports. These are Dell
 PowerStore (Gen1/2 SOL, Gen3 SSH to iDRAC, service shell), Dell Unity (SOL, service
-shell), PowerVault ME4/ME5, HPE MSA, PowerProtect DD through iDRAC, and server BMCs
-(iDRAC, XCC, iLO, Supermicro). Each preset has notes with the password hint, how to
+shell), PowerVault ME4/ME5, HPE MSA, PowerProtect DD through iDRAC, IBM Power host
+consoles (Power10 eBMC, POWER9 OpenBMC), and server BMCs (iDRAC, XCC, iLO, Supermicro). Each preset has notes with the password hint, how to
 set up this box's Ethernet port, and what to type after login (e.g. `connect com2` at
 a racadm prompt). The notes are saved with the connection. Presets never include a
 password. SSH presets tick **Ignore host key changes**, because every array answers on
