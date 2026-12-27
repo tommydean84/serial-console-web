@@ -191,8 +191,7 @@ google-chrome --user-data-dir=$HOME/.bmc-browser --proxy-server="socks5://localh
 
 ### Ethernet ports
 
-Lists the box's wired ports. The port you reach the box through is never changed. For a
-spare port pick a mode and press **Apply**:
+Lists the box's wired ports. For a spare port pick a mode and press **Apply**:
 
 | Mode | Use it when |
 |---|---|
@@ -200,6 +199,17 @@ spare port pick a mode and press **Apply**:
 | Static IP | The BMC has a fixed address, e.g. `192.168.0.1/24` for an iDRAC at 192.168.0.120 |
 | DHCP client | The port connects to a device that already has a DHCP server |
 | Off | Disconnect the port |
+
+Safeguards, so the page can't cut anyone off or disturb the LAN:
+
+* A port is left alone if it carries the default route, or if any logged-in user's
+  browser comes in through it.
+* An address that overlaps a subnet already on another port (your LAN, docker, etc.)
+  is refused.
+* Before DHCP server mode starts, the port is tried as a DHCP client for about 8
+  seconds. If a DHCP server answers, the port is on a real network, probably the LAN,
+  so the change is refused and the port is left off. If the port has no link yet,
+  this check can't run: plug it only into a BMC, never into the LAN.
 
 **Find BMCs** pings every address on the port's subnet for IPMI (UDP 623) and can fill in
 a new connection. Needs NetworkManager. Each port gets an nmcli profile named

@@ -35,11 +35,13 @@
   }
 
   function card(i) {
-    var editable = nmcli && !i.uplink;
+    var users = i.in_use || [];
+    var editable = nmcli && !i.uplink && !users.length;
     var h = '<section class="panel iface" data-iface="' + esc(i.name) + '">';
     h += '<div class="panel-head"><h2>' + esc(i.name) + ' <span class="muted">' + esc(i.mac || "") + "</span></h2>" +
       '<span><span class="badge ' + (i.carrier ? "free" : "busy") + '">' + (i.carrier ? "link up" + (i.speed && i.speed > 0 ? " " + i.speed + " Mb/s" : "") : "no link") + "</span>" +
       (i.uplink ? ' <span class="badge">uplink: how you reach this box</span>' : "") +
+      (!i.uplink && users.length ? ' <span class="badge">in use by the web page</span>' : "") +
       (i.wireless ? ' <span class="badge">wireless</span>' : "") + "</span></div>";
     h += '<div class="port-sub">Addresses: ' + (i.addresses.length ? i.addresses.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join(" ") : "none") +
       (i.mode ? " · Mode: " + esc(MODE_LABEL[i.mode] || i.mode) + (i.mode === "other" && i.connection ? " (<code>" + esc(i.connection) + "</code>)" : "") : "") + "</div>";
@@ -57,6 +59,8 @@
         "</form>";
     } else if (i.uplink) {
       h += '<p class="hint">Left alone on purpose. Changing it could cut you off from this box.</p>';
+    } else if (users.length) {
+      h += '<p class="hint">Left alone. Web sessions come in through this port: ' + esc(users.join(", ")) + '. Changing it would cut them off.</p>';
     }
     var n = notes[i.name];
     if (n) h += '<p class="' + (n.ok ? "hint" : "error") + '">' + esc(n.text) + "</p>";
@@ -124,7 +128,7 @@
     var body = { mode: f.mode.value, addresses: f.addresses.value.trim() };
     if (!confirm("Set " + name + " to " + MODE_LABEL[body.mode] + (body.addresses && ["static", "dhcp-server"].indexOf(body.mode) >= 0 ? " with " + body.addresses : "") + "?")) return;
     busy[name] = true;
-    notes[name] = { text: "Applying\u2026", ok: true };
+    notes[name] = { text: body.mode === "dhcp-server" ? "Checking the port for another DHCP server, then applying\u2026 (about 15 s)" : "Applying\u2026", ok: true };
     delete scans[name];
     render();
     api("POST", "api/net/" + encodeURIComponent(name), body).then(function (d) {

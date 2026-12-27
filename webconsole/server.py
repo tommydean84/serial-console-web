@@ -444,11 +444,35 @@ async def api_target_ipmi(request):
     return web.json_response({"ok": rc == 0, "output": out})
 
 
+def _connected_clients(request):
+    """Everyone who is using this box through the web page right now:
+    [(user, ip, is_me)]. Their ports are protected on the Ethernet ports page."""
+    hub = request.app["hub"]
+    me_user, me_ip = client_identity(request, hub.cfg)
+    out = [(me_user, me_ip, True)]
+    sessions = request.app.get("sessions")
+    if sessions is not None:
+        now = time.time()
+        for s in list(sessions.items.values()):
+            if now - s["seen"] <= sessions.idle:
+                out.append((s["user"], s["ip"], False))
+    for sess in list(hub.sessions.values()):
+        for c in list(sess.clients):
+            out.append((c.user, c.ip, False))
+    seen, uniq = set(), []
+    for user, ip, me in out:
+        if (user, ip) in seen or not ip:
+            continue
+        seen.add((user, ip))
+        uniq.append((user, ip, me))
+    return uniq
+
+
 async def api_net(request):
     cfg = request.app["hub"].cfg
     if not cfg.enable_net:
         return _json_error("network helper is disabled", 403)
-    return web.json_response(await netctl.list_ifaces(cfg.net_ifaces))
+    return web.json_response(await netctl.list_ifaces(cfg.net_ifaces, _connected_clients(request)))
 
 
 async def api_net_set(request):
@@ -459,7 +483,8 @@ async def api_net_set(request):
     iface = request.match_info["iface"]
     user, ip = client_identity(request, cfg)
     try:
-        msg = await netctl.configure(iface, data.get("mode"), data.get("addresses"), cfg.net_ifaces)
+        msg = await netctl.configure(iface, data.get("mode"), data.get("addresses"), cfg.net_ifaces,
+                                     _connected_clients(request))
     except netctl.NetError as e:
         return _json_error(str(e))
     log.info("%s@%s set %s to %s %s", user, ip, iface, data.get("mode"), data.get("addresses") or "")

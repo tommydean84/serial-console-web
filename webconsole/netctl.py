@@ -2,8 +2,16 @@
 
 Uses NetworkManager (nmcli) through a polkit rule that lets the service user
 manage connections, so the backend itself stays unprivileged. Each managed
-port gets its own NM profile called "webconsole-<iface>". The port carrying
-the default route (how people reach this box) is never touched.
+port gets its own NM profile called "webconsole-<iface>".
+
+Safeguards, so the page can't cut people off or disturb the LAN:
+  * the port carrying the default route is never touched;
+  * nor is any port that a logged-in user's browser reaches this box through
+    (found with "ip route get <their address>");
+  * a static or DHCP-server address may not overlap a subnet that is already
+    on another port;
+  * before DHCP server mode, the port is briefly tried as a DHCP client; if a
+    DHCP server answers, the port is on a real network and the change is refused.
 """
 
 import asyncio
@@ -15,6 +23,8 @@ import socket
 import time
 
 PROFILE_PREFIX = "webconsole-"
+PROBE_PREFIX = "webconsole-probe-"
+PROBE_SECONDS = 8
 MODES = ("dhcp-server", "static", "dhcp-client", "off")
 RMCP_PING = bytes([0x06, 0x00, 0xFF, 0x06, 0x00, 0x00, 0x11, 0xBE, 0x80, 0x57, 0x00, 0x00])
 
@@ -59,6 +69,107 @@ async def _ip_json(*args):
 
 async def uplinks():
     return {r.get("dev") for r in await _ip_json("route", "show", "default") if r.get("dev")}
+
+
+async def route_dev(ip):
+    """The port this box would use to reach ip, or None for local addresses."""
+    ip = str(ip or "")
+    if ip.startswith("::ffff:"):
+        ip = ip[7:]
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if addr.is_loopback:
+        return None
+    for r in await _ip_json("route", "get", str(addr)):
+        dev = r.get("dev")
+        if dev and dev != "lo" and "local" not in (r.get("type") or ""):
+            return dev
+    return None
+
+
+async def in_use(clients):
+    """clients: [(user, ip, is_me)] -> {iface: ["you (bob, 10.0.0.5)", ...]}"""
+    out = {}
+    cache = {}
+    for user, ip, me in clients:
+        if ip not in cache:
+            cache[ip] = await route_dev(ip)
+        dev = cache[ip]
+        if not dev:
+            continue
+        label = ("you (%s, %s)" if me else "%s (%s)") % (user, ip)
+        if label not in out.setdefault(dev, []):
+            out[dev].insert(0, label) if me else out[dev].append(label)
+    return out
+
+
+async def _subnets_elsewhere(name):
+    """[(network, iface)] for every IPv4 subnet configured on or routed to a
+    port other than name."""
+    found = []
+    for r in await _ip_json("-4", "route", "show"):
+        dst, dev = r.get("dst"), r.get("dev")
+        if not dst or dst == "default" or not dev or dev == name:
+            continue
+        try:
+            found.append((ipaddress.IPv4Network(dst, strict=False), dev))
+        except ValueError:
+            pass
+    for entry in await _ip_json("-4", "addr", "show"):
+        dev = entry.get("ifname")
+        if not dev or dev == name or dev == "lo":
+            continue
+        for a in entry.get("addr_info", []):
+            if a.get("family") == "inet":
+                found.append((ipaddress.IPv4Network("%s/%s" % (a["local"], a["prefixlen"]), strict=False), dev))
+    return found
+
+
+async def check_overlap(name, addresses):
+    taken = await _subnets_elsewhere(name)
+    for item in addresses.split(","):
+        net = ipaddress.IPv4Interface(item).network
+        for other, dev in taken:
+            if net.overlaps(other):
+                raise NetError("%s overlaps %s, which is already on %s. Pick a subnet that isn't used "
+                               "anywhere else on this box, e.g. %s" % (item, other, dev, _suggest(taken)))
+
+
+def _suggest(taken):
+    for third in (100, 200, 250, 77):
+        cand = ipaddress.IPv4Network("192.168.%d.0/24" % third)
+        if not any(cand.overlaps(o) for o, _ in taken):
+            return "192.168.%d.1/24" % third
+    return "10.254.254.1/24"
+
+
+async def dhcp_server_on(name):
+    """Try the port as a DHCP client for a few seconds. Returns the address
+    offered if some DHCP server answered, else None."""
+    prof = PROBE_PREFIX + name
+    await run("nmcli", "connection", "delete", prof)
+    rc, out, err = await run("nmcli", "connection", "add", "type", "ethernet", "ifname", name,
+                             "con-name", prof, "connection.autoconnect", "no",
+                             "ipv4.method", "auto", "ipv4.may-fail", "no",
+                             "ipv4.dhcp-timeout", str(PROBE_SECONDS),
+                             "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes",
+                             "ipv6.method", "disabled")
+    if rc != 0:
+        raise NetError("couldn't check the port for another DHCP server: " + ((err or out).strip() or "nmcli failed"))
+    try:
+        rc, _, _ = await run("nmcli", "--wait", str(PROBE_SECONDS + 7), "connection", "up", prof,
+                             timeout=PROBE_SECONDS + 12)
+        if rc != 0:
+            return None
+        for entry in await _ip_json("-4", "addr", "show", "dev", name):
+            for a in entry.get("addr_info", []):
+                if a.get("family") == "inet":
+                    return "%s/%s" % (a["local"], a["prefixlen"])
+        return "an address"
+    finally:
+        await run("nmcli", "connection", "delete", prof)
 
 
 def physical_ifaces():
@@ -122,8 +233,9 @@ async def neighbors(name):
     return out
 
 
-async def list_ifaces(allowed=None):
+async def list_ifaces(allowed=None, clients=()):
     ups = await uplinks()
+    users = await in_use(clients)
     have_nm = bool(shutil.which("nmcli"))
     result = []
     for name in physical_ifaces():
@@ -143,6 +255,7 @@ async def list_ifaces(allowed=None):
             "wireless": os.path.exists(base + "/wireless"),
             "addresses": addrs,
             "uplink": name in ups,
+            "in_use": users.get(name, []),
             "mode": None,
             "connection": None,
         }
@@ -184,27 +297,46 @@ def _check_addresses(text, single=False):
     return ",".join(out)
 
 
-async def configure(name, mode, addresses=None, allowed=None):
+async def configure(name, mode, addresses=None, allowed=None, clients=()):
     if not shutil.which("nmcli"):
         raise NetError("NetworkManager (nmcli) is not installed on this box")
     if name not in physical_ifaces() or (allowed and name not in allowed):
         raise NetError("unknown or disallowed interface: %s" % name)
     if name in await uplinks():
         raise NetError("%s carries the default route (it's how you reach this box), so it is left alone" % name)
+    users = (await in_use(clients)).get(name)
+    if users:
+        raise NetError("%s is left alone because web sessions come in through it: %s. Changing it "
+                       "would cut them off." % (name, ", ".join(users)))
     if mode not in MODES:
         raise NetError("mode must be one of: " + ", ".join(MODES))
+    if mode == "dhcp-server":
+        addresses = _check_addresses(addresses or "192.168.100.1/24", single=True)
+    elif mode == "static":
+        addresses = _check_addresses(addresses)
+    if mode in ("dhcp-server", "static"):
+        await check_overlap(name, addresses)
     prof = PROFILE_PREFIX + name
     await run("nmcli", "connection", "delete", prof)
     if mode == "off":
         await run("nmcli", "device", "disconnect", name)
         return "Turned off %s" % name
+    unplugged = _read("/sys/class/net/%s/carrier" % name) != "1"
+    if mode == "dhcp-server" and not unplugged:
+        offered = await dhcp_server_on(name)
+        if offered:
+            await run("nmcli", "device", "disconnect", name)
+            raise NetError("Refused: a DHCP server already answers on %s (it offered %s), so the port is on a "
+                           "network that has one, probably the LAN. Serving DHCP there would hand out wrong "
+                           "addresses to other machines. Use DHCP client mode, or plug the port straight "
+                           "into the BMC. %s is left off." % (name, offered, name))
     args = ["nmcli", "connection", "add", "type", "ethernet", "ifname", name, "con-name", prof,
             "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
             "ipv6.method", "disabled"]
     if mode == "dhcp-server":
-        args += ["ipv4.method", "shared", "ipv4.addresses", _check_addresses(addresses or "192.168.100.1/24", single=True)]
+        args += ["ipv4.method", "shared", "ipv4.addresses", addresses]
     elif mode == "static":
-        args += ["ipv4.method", "manual", "ipv4.addresses", _check_addresses(addresses),
+        args += ["ipv4.method", "manual", "ipv4.addresses", addresses,
                  "ipv4.never-default", "yes"]
     else:
         args += ["ipv4.method", "auto", "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes"]
@@ -215,7 +347,9 @@ async def configure(name, mode, addresses=None, allowed=None):
     if rc != 0:
         msg = (err or out).strip()
         if "carrier" in msg.lower() or "no suitable device" in msg.lower():
-            return "Saved. %s has no link yet; it will come up when a cable is plugged in." % name
+            extra = (" Plug it only into a BMC or other device, never into the LAN: it would hand out "
+                     "addresses there.") if mode == "dhcp-server" else ""
+            return "Saved. %s has no link yet; it will come up when a cable is plugged in.%s" % (name, extra)
         raise NetError(msg or "could not bring the connection up")
     return "%s is now in %s mode" % (name, mode)
 
