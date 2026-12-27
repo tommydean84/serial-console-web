@@ -562,6 +562,9 @@ async def api_system_action(request):
             if action.startswith("update"):
                 note += " after installing updates"
             await s.broadcast_status(note)
+    if ok and action == "app-update":
+        for s in list(request.app["hub"].sessions.values()):
+            await s.broadcast_status("webconsole is being updated by %s; it will restart in a moment" % user)
     return web.json_response({"ok": ok, "message": msg}, status=200 if ok else 500)
 
 

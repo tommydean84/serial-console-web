@@ -6,6 +6,7 @@ the webconsole user to start exactly those units and nothing else.
 """
 
 import asyncio
+import json
 import os
 import time
 
@@ -16,7 +17,11 @@ ACTIONS = {
     "update-poweroff": "Install updates and shut down",
     "reboot": "Reboot",
     "poweroff": "Shut down",
+    "app-check": "Check for a new webconsole version",
+    "app-update": "Update webconsole",
 }
+APP_STATE = "/var/lib/webconsole/app-update.json"
+INSTALLED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "INSTALLED")
 LOG_FILE = "/var/log/webconsole/system.log"
 
 
@@ -92,7 +97,19 @@ async def status(log_lines=300):
         pass
     reboot_needed = (os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required")
                      or (uptime is not None and new_kernel_since(time.time() - uptime)))
+    app = {}
+    try:
+        with open(APP_STATE) as f:
+            app = json.load(f)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(INSTALLED) as f:
+            app["installed"] = f.read().strip()
+    except OSError:
+        app.setdefault("installed", "")
     return {
+        "app": app,
         "running": running,
         "actions": ACTIONS,
         "log": tail,

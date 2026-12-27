@@ -1,7 +1,12 @@
 #!/bin/bash
 # Runs as root from webconsole-system@<action>.service, started by the web
 # console for administrators. Actions: check update update-reboot
-# update-poweroff reboot poweroff. Output goes to /var/log/webconsole/system.log.
+# update-poweroff reboot poweroff (the OS), app-check app-update (webconsole
+# itself, from the git clone it was installed from).
+# Output goes to /var/log/webconsole/system.log.
+#
+# Everything is inside main(), so bash has read the whole script before it
+# runs: app-update re-runs install.sh, which replaces this file.
 set -uo pipefail
 action=${1:-}
 LOG=/var/log/webconsole/system.log
@@ -39,6 +44,90 @@ install_updates() {
     fi
 }
 
+# ------------------------------------------------------------- webconsole itself
+SOURCE_CONF=/etc/webconsole/source.conf     # written by install.sh: SRC=<clone>
+INSTALLED=/opt/webconsole/INSTALLED          # commit that was installed
+STATE=/var/lib/webconsole/app-update.json    # last check, read by the web page
+
+app_src() {
+    SRC=$(sed -n 's/^SRC=//p' "$SOURCE_CONF" 2>/dev/null | tail -1)
+    if [ -z "$SRC" ] || [ ! -f "$SRC/install.sh" ]; then
+        echo "Don't know where webconsole was installed from (no $SOURCE_CONF, or the folder is gone)."
+        echo "Update by hand: cd <your clone> && git pull && sudo ./install.sh"
+        return 1
+    fi
+    if ! git -c safe.directory="$SRC" -C "$SRC" rev-parse --git-dir >/dev/null 2>&1; then
+        echo "$SRC is not a git clone, so it can't be updated from here."
+        return 1
+    fi
+    OWNER=$(stat -c %U "$SRC")
+    UPSTREAM=$(git -c safe.directory="$SRC" -C "$SRC" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)
+    if [ -z "$UPSTREAM" ]; then
+        echo "The clone in $SRC isn't on a branch that tracks a remote (detached or local-only)."
+        return 1
+    fi
+}
+# git as the clone's owner, so root never leaves files the owner can't change
+as_owner() {
+    if [ "$OWNER" = root ]; then "$@"; else runuser -u "$OWNER" -- "$@"; fi
+}
+g() { git -c safe.directory="$SRC" -C "$SRC" "$@"; }
+
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\t' '  '; }
+write_state() {   # behind available error
+    mkdir -p "$(dirname "$STATE")"
+    printf '{"checked": %s, "installed": "%s", "behind": %s, "available": "%s", "error": "%s"}\n' \
+        "$(date +%s)" "$(json_str "$(cat "$INSTALLED" 2>/dev/null)")" "${1:-null}" \
+        "$(json_str "$2")" "$(json_str "$3")" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    chmod 0644 "$STATE"
+}
+remote_version() {
+    g show "$UPSTREAM:webconsole/__init__.py" 2>/dev/null | sed -n 's/^__version__ *= *"\(.*\)".*/\1/p'
+}
+
+app_check() {
+    app_src || { write_state null "" "can't check: see the log"; return 1; }
+    echo "Clone: $SRC (owner $OWNER, tracking $UPSTREAM)"
+    if ! as_owner git -c safe.directory="$SRC" -C "$SRC" fetch --quiet; then
+        echo "git fetch failed. Is the box online and can it reach the remote?"
+        write_state null "" "git fetch failed"
+        return 1
+    fi
+    local have base n
+    have=$(cat "$INSTALLED" 2>/dev/null)
+    base=$have
+    g cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD
+    n=$(g rev-list --count "$base..$UPSTREAM")
+    echo "Installed: ${have:-unknown}"
+    echo "Available: $(remote_version) ($(g rev-parse --short "$UPSTREAM"))"
+    if [ "$n" -eq 0 ]; then
+        echo "webconsole is up to date."
+    else
+        echo "$n new change(s):"
+        g log --no-merges --format='  %h %s' "$base..$UPSTREAM" | head -40
+    fi
+    write_state "$n" "$(remote_version)" ""
+}
+
+app_update() {
+    app_src || return 1
+    if [ -n "$(g status --porcelain --untracked-files=no)" ]; then
+        echo "The clone in $SRC has local changes, so it was left alone:"
+        g status --short --untracked-files=no
+        echo "Commit or discard them, or update by hand: cd $SRC && git pull && sudo ./install.sh"
+        return 1
+    fi
+    echo "Pulling $UPSTREAM into $SRC as $OWNER"
+    as_owner git -c safe.directory="$SRC" -C "$SRC" pull --ff-only || {
+        echo "git pull failed; nothing was installed."
+        return 1
+    }
+    stamp "Running $SRC/install.sh"
+    "$SRC/install.sh" </dev/null || { echo "install.sh failed. See the messages above."; return 1; }
+    write_state 0 "$(remote_version)" ""
+}
+
+main() {
 case "$action" in
     check)
         stamp "Checking for updates"
@@ -57,6 +146,14 @@ case "$action" in
             sleep 3
             systemctl "${action#update-}"
         fi ;;
+    app-check)
+        stamp "Checking for a new webconsole version"
+        app_check; rc=$?
+        stamp "Check finished (exit $rc)" ;;
+    app-update)
+        stamp "Updating webconsole (requested from the web console)"
+        app_update; rc=$?
+        stamp "webconsole update finished (exit $rc)" ;;
     reboot|poweroff)
         stamp "Going to $action now (requested from the web console)"
         sleep 3   # let the web page show the answer first
@@ -64,3 +161,5 @@ case "$action" in
     *)
         echo "unknown action: $action"; exit 2 ;;
 esac
+}
+main "$@"; exit

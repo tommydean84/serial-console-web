@@ -257,6 +257,14 @@ shut down**, **Reboot** and **Shut down**, and watch the update log live. Each b
 starts a fixed systemd unit allowed by a polkit rule, so the web service itself never
 runs as root.
 
+**Update webconsole** updates the app itself from the git clone you installed from
+(its path is kept in `/etc/webconsole/source.conf`). It runs `git pull --ff-only` as the
+clone's owner, then `install.sh` as root, and the page reloads when the new version is
+up. **Check for new version** fetches and lists the new changes first. If the clone has
+local edits, it's left alone and the log says so. Open consoles drop for a few seconds
+while the service restarts. Installs older than 0.4.17 need one manual
+`git pull && sudo ./install.sh` before these buttons work.
+
 ## Raspberry Pi
 
 Flash Raspberry Pi OS Lite (64-bit) with Raspberry Pi Imager (set a user and turn on

@@ -178,6 +178,10 @@ rm -rf "$PREFIX/webconsole" "$PREFIX/static"
 cp -r "$SRC/webconsole" "$SRC/static" "$PREFIX/"
 cp "$SRC/requirements.txt" "$SRC/README.md" "$PREFIX/"
 find "$PREFIX/webconsole" -name '__pycache__' -prune -exec rm -rf {} +
+# Remember where this was installed from, so the System page can update it.
+mkdir -p "$ETC"
+echo "SRC=$SRC" > "$ETC/source.conf"
+git -c safe.directory="$SRC" -C "$SRC" rev-parse HEAD > "$PREFIX/INSTALLED" 2>/dev/null || rm -f "$PREFIX/INSTALLED"
 # Pick the newest Python >= 3.8 on the box.
 PY=
 for c in python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3; do
