@@ -4,10 +4,6 @@ Service, test and configure data-center equipment over the LAN from a small,
 portable device such as a mini PC or Raspberry Pi, as an affordable alternative to commercial console servers.
 Keep the laptop docked for multitasking, and manage hardware with a user friendly web interface.
 
-- Configure WiFi or ethernet port on the LAN for the web interface.
-- Serial port connectivity to devices via USB ports and FTDI cables.
-- IPMI serial-over-LAN and BMC connectivity to devices via ethernet ports.
-
 ## Features
 
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
