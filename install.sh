@@ -327,6 +327,10 @@ fi
 
 # ---------------------------------------------------------------- services
 say "Starting services"
+# USB serial drivers must be loaded before the service starts; see the file.
+mkdir -p /etc/modules-load.d
+install -m 0644 "$SRC/deploy/modules-load/webconsole.conf" /etc/modules-load.d/webconsole.conf
+modprobe -a usbserial cdc_acm 2>/dev/null || true
 install -m 0644 "$SRC/deploy/systemd/webconsole.service" /etc/systemd/system/webconsole.service
 systemctl daemon-reload
 systemctl enable --now webconsole-auth.socket

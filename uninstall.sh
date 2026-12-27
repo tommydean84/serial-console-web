@@ -91,6 +91,7 @@ else
     fi
 fi
 rm -f /etc/tmpfiles.d/webconsole-lighttpd.conf
+rm -f /etc/modules-load.d/webconsole.conf
 
 # ---------------------------------------------------------------- helpers, rules, PAM
 say "Removing login helper, system helper, polkit rules and PAM file"

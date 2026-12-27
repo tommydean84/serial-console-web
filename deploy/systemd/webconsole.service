@@ -1,7 +1,7 @@
 [Unit]
 Description=Web console server backend (serial, IPMI SOL, SSH)
 Documentation=file:///opt/webconsole/README.md
-After=network.target
+After=network.target systemd-modules-load.service
 
 [Service]
 Type=simple
@@ -35,6 +35,8 @@ ReadWritePaths=-/run/lock -/var/lock
 # Serial devices only: ttyUSB = FTDI/PL2303/CP210x, ttyACM = CDC-ACM, and the
 # built-in ports ttyS (PC RS-232, Raspberry Pi mini UART) and ttyAMA (Raspberry
 # Pi UART). Which of them are listed is decided by WEBCONSOLE_PORT_GLOBS.
+# char-ttyUSB/char-ttyACM are looked up in /proc/devices when the service
+# starts, so the drivers are loaded at boot by /etc/modules-load.d/webconsole.conf.
 DevicePolicy=closed
 DeviceAllow=char-ttyUSB rw
 DeviceAllow=char-ttyACM rw

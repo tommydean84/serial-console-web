@@ -252,6 +252,7 @@ any console server.
 | Symptom | Check |
 |---|---|
 | No ports listed | `ls -l /dev/serial/by-id/`, `dmesg \| tail` after plugging in |
+| "cannot open /dev/ttyUSB0: Permission denied" | The USB serial driver wasn't loaded when the service started. `sudo systemctl restart webconsole`; re-run `install.sh` from 0.4.9 on so it can't happen again |
 | "in use by another program" | `fuser -v /dev/ttyUSB0`; ModemManager may be probing it (`systemctl disable --now ModemManager`) |
 | Terminal says "connection lost" | `journalctl -u webconsole -e`; on AlmaLinux `getsebool httpd_can_network_connect` should be `on` |
 | Garbage characters | Baud/parity mismatch. Try 9600 8N1, then 115200 8N1 |
