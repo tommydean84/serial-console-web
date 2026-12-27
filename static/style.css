@@ -19,7 +19,7 @@ button.secondary, .btn.secondary { background: transparent; color: var(--text); 
 button.secondary:hover:not(:disabled), .btn.secondary:hover { border-color: var(--accent); }
 button.danger { background: transparent; border-color: var(--red); color: #f0a09e; }
 button.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
-select, input { font: inherit; font-size: 14px; background: #0f1319; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
+select, input, textarea { font: inherit; font-size: 14px; background: #0f1319; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
 
 .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
 .badge:empty { display: none; }
@@ -141,6 +141,6 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 .tb-note { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #sendbar .tb-note { align-self: center; }
 .target-form .notes-field { flex: 1 1 100%; }
-.target-form .notes-field input { width: 100%; }
+.target-form .notes-field textarea { width: 100%; box-sizing: border-box; resize: none; overflow: hidden; line-height: 1.4; }
 .target-notes { word-break: normal; }
 #preset-select { min-width: 22em; }

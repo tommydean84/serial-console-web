@@ -162,6 +162,14 @@
     });
   }
 
+  // Notes box grows to fit its text, so long preset notes are readable without scrolling.
+  function growNotes() {
+    var n = form.notes;
+    if (form.hidden) return;
+    n.style.height = "auto";
+    n.style.height = n.scrollHeight + 2 + "px";
+  }
+
   function showForm(t) {
     form.reset();
     $("target-form-msg").textContent = "";
@@ -181,6 +189,7 @@
     $("preset-row").hidden = !!t || !presets.length;
     form.querySelector('[data-act="connect"]').hidden = !!t;
     form.hidden = false;
+    growNotes();
     form.host.focus();
   }
 
@@ -216,6 +225,8 @@
     }).catch(function (e) { msg.textContent = e.message; });
   });
   form.kind.addEventListener("change", syncKind);
+  form.notes.addEventListener("input", growNotes);
+  window.addEventListener("resize", growNotes);
 
   // ------------------------------------------------------------- presets
   var presets = [];
@@ -247,6 +258,7 @@
     form.ignore_hostkey.checked = !!p.ignore_hostkey;
     form.legacy.checked = !!p.legacy;
     syncKind();
+    growNotes();
     (p.host ? form.password : form.host).focus();
   });
   $("target-cancel").addEventListener("click", function () { form.hidden = true; });

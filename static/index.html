@@ -79,7 +79,7 @@
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="legacy"> Allow old algorithms (old switches)</label>
       </div>
       <div class="form-row">
-        <label class="notes-field">Notes <input name="notes" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></label>
+        <label class="notes-field">Notes <textarea name="notes" rows="1" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></textarea></label>
       </div>
       <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work. Leave it empty to type it in the terminal each time.</p>
       <p class="hint" data-kind="ssh">SSH asks for the password in the terminal; nothing is stored. Connections are made from this box.</p>
