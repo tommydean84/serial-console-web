@@ -5,7 +5,7 @@
 #                                           connections, logs and the TLS certificate
 #   sudo ./uninstall.sh --purge             also delete those
 #   sudo ./uninstall.sh --remove-lighttpd   also remove the lighttpd packages, close
-#                                           HTTP/HTTPS in firewalld, reset SELinux boolean
+#                                           HTTP/HTTPS in firewalld and UFW, reset SELinux boolean
 #   -y                                      don't ask for confirmation
 #
 # Distro packages installed alongside (python3, ipmitool, telnet, ...) are left alone.
@@ -138,6 +138,12 @@ if [ "$REMOVE_LIGHTTPD" = 1 ]; then
     if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1; then
         firewall-cmd -q --permanent --remove-service=http --remove-service=https
         firewall-cmd -q --reload
+    fi
+    if have ufw; then
+        # only the rules install.sh added (comment "webconsole"); works with UFW on or off
+        for r in $(ufw show added 2>/dev/null | sed -n "s/^ufw allow \([0-9]*\/tcp\) comment 'webconsole'\$/\1/p"); do
+            ufw delete allow "$r" >/dev/null
+        done
     fi
     if have getsebool && getsebool httpd_can_network_connect 2>/dev/null | grep -q ' on$'; then
         setsebool -P httpd_can_network_connect 0

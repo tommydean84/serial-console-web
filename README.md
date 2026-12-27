@@ -71,8 +71,13 @@ the stops if you know what you're doing.
 
 The installer sets up lighttpd with a self-signed certificate, the app in
 `/opt/webconsole`, settings in `/etc/webconsole/webconsole.env`, the systemd services,
-and on AlmaLinux the SELinux and firewalld rules. Re-run it to upgrade; your settings
-and certificate are kept.
+and on AlmaLinux the SELinux rules. Re-run it to upgrade; your settings and certificate
+are kept.
+
+Firewall: ports 80 and 443 are opened in **firewalld** or **UFW**, whichever is installed
+(UFW rules are added even while it's off, tagged `webconsole`). A hand-written
+**nftables** or iptables ruleset is left alone; if it drops incoming traffic the
+installer prints the rule to add. Debian's stock nftables setup blocks nothing.
 
 Then browse to `https://<box-ip>/` and log in with a Linux account on the box.
 
@@ -81,7 +86,7 @@ Then browse to `https://<box-ip>/` and log in with a Linux account on the box.
 ```bash
 sudo ./uninstall.sh                   # keeps settings, certificate, saved connections and logs
 sudo ./uninstall.sh --purge           # deletes those too
-sudo ./uninstall.sh --purge --remove-lighttpd   # also removes lighttpd
+sudo ./uninstall.sh --purge --remove-lighttpd   # also removes lighttpd and its firewall rules
 ```
 
 Other packages the installer pulled in (python3, ipmitool, telnet) are left installed.
@@ -208,8 +213,12 @@ Safeguards, so the page can't cut anyone off or disturb the LAN:
   this check can't run: plug it only into a BMC, never into the LAN.
 
 **Find BMCs** pings every address on the port's subnet for IPMI (UDP 623) and can fill in
-a new connection. Needs NetworkManager. Each port gets an nmcli profile named
-`webconsole-<port>`.
+a new connection. Needs NetworkManager.
+
+Settings are tied to the adapter's MAC address, not the port name, so they stay with a
+USB Ethernet adapter whichever USB port it's in, and two adapters can't swap settings
+if their names (`eth1`, `eth2`) change after a reboot. Each one is an nmcli profile
+named `webconsole-<MAC>`.
 
 **dnsmasq:** DHCP server mode is NetworkManager's "shared" mode, which starts its own
 private dnsmasq on that one port. The installer adds the dnsmasq program for this

@@ -2,7 +2,10 @@
 
 Uses NetworkManager (nmcli) through a polkit rule that lets the service user
 manage connections, so the backend itself stays unprivileged. Each managed
-port gets its own NM profile called "webconsole-<iface>".
+port gets its own NM profile, tied to the adapter's MAC address rather than
+its name (so settings stay with a USB Ethernet adapter even if eth1/eth2 swap
+names after a reboot) and called "webconsole-<mac without colons>". Profiles
+from before 0.4.12 are called "webconsole-<iface>" and are still recognised.
 
 Safeguards, so the page can't cut people off or disturb the LAN:
   * the port carrying the default route is never touched;
@@ -145,13 +148,27 @@ def _suggest(taken):
     return "10.254.254.1/24"
 
 
+async def add_profile(name, conname, *settings):
+    """nmcli connection add, bound to the port's MAC address. Older nmcli
+    insists on an interface name; "*" means "any interface" there."""
+    mac = mac_of(name)
+    if not mac:
+        return await run("nmcli", "connection", "add", "type", "ethernet", "ifname", name,
+                         "con-name", conname, *settings)
+    base = ("nmcli", "connection", "add", "type", "ethernet", "con-name", conname,
+            "ethernet.mac-address", mac)
+    rc, out, err = await run(*(base + settings))
+    if rc != 0 and "ifname" in (err + out).lower():
+        rc, out, err = await run(*(base[:5] + ("ifname", "*") + base[5:] + settings))
+    return rc, out, err
+
+
 async def dhcp_server_on(name):
     """Try the port as a DHCP client for a few seconds. Returns the address
     offered if some DHCP server answered, else None."""
     prof = PROBE_PREFIX + name
     await run("nmcli", "connection", "delete", prof)
-    rc, out, err = await run("nmcli", "connection", "add", "type", "ethernet", "ifname", name,
-                             "con-name", prof, "connection.autoconnect", "no",
+    rc, out, err = await add_profile(name, prof, "connection.autoconnect", "no",
                              "ipv4.method", "auto", "ipv4.may-fail", "no",
                              "ipv4.dhcp-timeout", str(PROBE_SECONDS),
                              "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes",
@@ -159,7 +176,7 @@ async def dhcp_server_on(name):
     if rc != 0:
         raise NetError("couldn't check the port for another DHCP server: " + ((err or out).strip() or "nmcli failed"))
     try:
-        rc, _, _ = await run("nmcli", "--wait", str(PROBE_SECONDS + 7), "connection", "up", prof,
+        rc, _, _ = await run("nmcli", "--wait", str(PROBE_SECONDS + 7), "connection", "up", prof, "ifname", name,
                              timeout=PROBE_SECONDS + 12)
         if rc != 0:
             return None
@@ -194,9 +211,19 @@ async def _nm_device(name):
     return info
 
 
-async def _nm_profile(name):
+def mac_of(name):
+    return (_read("/sys/class/net/%s/address" % name) or "").lower()
+
+
+def profile_names(name):
+    """Our profile for this port (by MAC) first, then the pre-0.4.12 name."""
+    mac = mac_of(name).replace(":", "")
+    return ([PROFILE_PREFIX + mac] if mac else []) + [PROFILE_PREFIX + name]
+
+
+async def _nm_profile(conname):
     rc, out, _ = await run("nmcli", "-t", "-f", "ipv4.method,ipv4.addresses", "connection", "show",
-                           PROFILE_PREFIX + name)
+                           conname)
     if rc != 0:
         return None
     info = {}
@@ -262,8 +289,16 @@ async def list_ifaces(allowed=None, clients=()):
         if have_nm:
             dev = await _nm_device(name)
             info["connection"] = dev.get("GENERAL.CONNECTION") or None
-            prof = await _nm_profile(name)
-            if prof and info["connection"] == PROFILE_PREFIX + name:
+            conn = info["connection"]
+            ours = [conn] if conn and conn.startswith(PROFILE_PREFIX) and not conn.startswith(PROBE_PREFIX) else []
+            if not conn:
+                ours = profile_names(name)  # saved, waiting for a cable
+            prof = None
+            for cand in ours:
+                prof = await _nm_profile(cand)
+                if prof:
+                    break
+            if prof:
                 method = prof.get("ipv4.method")
                 info["mode"] = {"shared": "dhcp-server", "manual": "static", "auto": "dhcp-client"}.get(method, method)
                 info["profile_addresses"] = prof.get("ipv4.addresses", "")
@@ -316,8 +351,10 @@ async def configure(name, mode, addresses=None, allowed=None, clients=()):
         addresses = _check_addresses(addresses)
     if mode in ("dhcp-server", "static"):
         await check_overlap(name, addresses)
-    prof = PROFILE_PREFIX + name
-    await run("nmcli", "connection", "delete", prof)
+    names = profile_names(name)
+    prof = names[0]
+    for old in names:
+        await run("nmcli", "connection", "delete", old)
     if mode == "off":
         await run("nmcli", "device", "disconnect", name)
         return "Turned off %s" % name
@@ -330,8 +367,7 @@ async def configure(name, mode, addresses=None, allowed=None, clients=()):
                            "network that has one, probably the LAN. Serving DHCP there would hand out wrong "
                            "addresses to other machines. Use DHCP client mode, or plug the port straight "
                            "into the BMC. %s is left off." % (name, offered, name))
-    args = ["nmcli", "connection", "add", "type", "ethernet", "ifname", name, "con-name", prof,
-            "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
+    args = ["connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
             "ipv6.method", "disabled"]
     if mode == "dhcp-server":
         args += ["ipv4.method", "shared", "ipv4.addresses", addresses]
@@ -340,10 +376,10 @@ async def configure(name, mode, addresses=None, allowed=None, clients=()):
                  "ipv4.never-default", "yes"]
     else:
         args += ["ipv4.method", "auto", "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes"]
-    rc, out, err = await run(*args)
+    rc, out, err = await add_profile(name, prof, *args)
     if rc != 0:
         raise NetError((err or out).strip() or "nmcli failed")
-    rc, out, err = await run("nmcli", "connection", "up", prof, timeout=40)
+    rc, out, err = await run("nmcli", "connection", "up", prof, "ifname", name, timeout=40)
     if rc != 0:
         msg = (err or out).strip()
         if "carrier" in msg.lower() or "no suitable device" in msg.lower():

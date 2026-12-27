@@ -304,7 +304,7 @@ else
     echo "NetworkManager not found: the Ethernet ports page will be read-only."
 fi
 
-# ---------------------------------------------------------------- SELinux / firewall (RHEL family)
+# ---------------------------------------------------------------- SELinux (RHEL family)
 if command -v getenforce >/dev/null && [ "$(getenforce)" != "Disabled" ]; then
     say "Configuring SELinux"
     setsebool -P httpd_can_network_connect 1          # lighttpd -> backend on 127.0.0.1:8080
@@ -319,11 +319,33 @@ if command -v getenforce >/dev/null && [ "$(getenforce)" != "Disabled" ]; then
         chcon -R -t httpd_config_t "$ETC"
     fi
 fi
+# ---------------------------------------------------------------- firewall
+# firewalld (AlmaLinux default) and UFW (common on Ubuntu/Debian) are opened
+# for 80/443. A hand-written nftables/iptables ruleset is left alone; if it
+# drops incoming traffic we say what to add.
+FW_DONE=
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     say "Opening HTTP/HTTPS in firewalld"
     firewall-cmd -q --permanent --add-service=http --add-service=https
     firewall-cmd -q --reload
+    FW_DONE=firewalld
 fi
+if command -v ufw >/dev/null; then
+    # Added even while UFW is inactive, so turning it on later doesn't block the page.
+    say "Allowing HTTP/HTTPS in UFW"
+    ufw allow 80/tcp comment webconsole >/dev/null
+    ufw allow 443/tcp comment webconsole >/dev/null
+    ufw status 2>/dev/null | grep -q '^Status: active' && FW_DONE=ufw
+fi
+FW_NOTE=
+if [ -z "$FW_DONE" ] && command -v nft >/dev/null &&
+   nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop|hook input .*policy reject'; then
+    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 may be blocked. Add 'tcp dport { 80, 443 } accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
+elif [ -z "$FW_DONE" ] && command -v iptables >/dev/null &&
+   iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT (DROP|REJECT)'; then
+    FW_NOTE="iptables drops incoming traffic, so ports 80/443 may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT (and save it the way your system saves rules)"
+fi
+[ -n "$FW_NOTE" ] && echo "  warning: $FW_NOTE"
 
 # ---------------------------------------------------------------- services
 say "Starting services"
@@ -369,6 +391,7 @@ say "Done. Open https://${IP:-$(hostname)}/ in a browser."
 echo "Add users:   sudo usermod -aG webconsole-users <name>   (admins: wheel or sudo group)"
 echo "Settings:    $ETC/webconsole.env  (then: systemctl restart webconsole)"
 echo "Logs:        journalctl -u webconsole -f ; session logs in /var/log/webconsole"
+if [ -n "$FW_NOTE" ]; then echo "Firewall:    $FW_NOTE"; fi
 if [ -n "$PI_MODEL" ]; then
     echo "Raspberry Pi: USB serial adapters work as on any PC. To also use the GPIO UART"
     echo "(3.3 V only), see 'Raspberry Pi' in $PREFIX/README.md."
