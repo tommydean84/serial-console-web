@@ -78,6 +78,7 @@
             (WC().selected[key] ? " checked" : "") + ' title="Select for Open selected together"> ' +
             '<span class="badge kind-' + t.kind + '">' + KIND_LABEL[t.kind] + "</span> " + esc(t.name) +
             " <code>" + esc(addr) + "</code></div>" +
+          (t.notes ? '<div class="port-sub target-notes">' + esc(t.notes) + "</div>" : "") +
           (state ? '<div class="port-state">' + state + "</div>" : "") +
           (res ? '<div class="port-state ' + (res.ok ? "" : "error") + '"><code>' + esc(res.text) + "</code></div>" : "") +
         "</div>" +
@@ -166,7 +167,7 @@
     $("target-form-msg").textContent = "";
     form.id.value = t ? t.id : "";
     if (t) {
-      ["kind", "host", "user", "name", "ipmi_iface", "cipher"].forEach(function (k) {
+      ["kind", "host", "user", "name", "ipmi_iface", "cipher", "notes"].forEach(function (k) {
         if (t[k] != null && form[k]) form[k].value = t[k];
       });
       form.port.value = t.port !== DEFAULT_PORT[t.kind] ? t.port : "";
@@ -177,6 +178,7 @@
       form.password.placeholder = "ask each time";
     }
     syncKind();
+    $("preset-row").hidden = !!t || !presets.length;
     form.querySelector('[data-act="connect"]').hidden = !!t;
     form.hidden = false;
     form.host.focus();
@@ -184,7 +186,7 @@
 
   function formData() {
     var d = {};
-    ["id", "kind", "host", "port", "user", "password", "name", "ipmi_iface", "cipher"].forEach(function (k) {
+    ["id", "kind", "host", "port", "user", "password", "name", "ipmi_iface", "cipher", "notes"].forEach(function (k) {
       d[k] = form[k].value.trim();
     });
     d.ignore_hostkey = form.ignore_hostkey.checked;
@@ -214,12 +216,46 @@
     }).catch(function (e) { msg.textContent = e.message; });
   });
   form.kind.addEventListener("change", syncKind);
+
+  // ------------------------------------------------------------- presets
+  var presets = [];
+  function loadPresets() {
+    api("GET", "api/presets").then(function (d) {
+      presets = d.presets || [];
+      var groups = [], byGroup = {};
+      presets.forEach(function (p, i) {
+        if (!byGroup[p.group]) { byGroup[p.group] = []; groups.push(p.group); }
+        byGroup[p.group].push('<option value="' + i + '">' + esc(p.name) + "</option>");
+      });
+      $("preset-select").innerHTML = '<option value="">None (fill in below)</option>' + groups.map(function (g) {
+        return '<optgroup label="' + esc(g) + '">' + byGroup[g].join("") + "</optgroup>";
+      }).join("");
+      if (!form.hidden && !form.id.value) $("preset-row").hidden = !presets.length;
+    }).catch(function () { presets = []; });
+  }
+  $("preset-select").addEventListener("change", function () {
+    var p = presets[this.value];
+    if (!p) return;
+    form.kind.value = p.kind;
+    form.host.value = p.host || "";
+    form.port.value = p.port && p.port !== DEFAULT_PORT[p.kind] ? p.port : "";
+    form.user.value = p.user || "";
+    form.name.value = p.name || "";
+    form.ipmi_iface.value = p.ipmi_iface === "lan" ? "lan" : "lanplus";
+    form.cipher.value = p.cipher != null ? p.cipher : "";
+    form.notes.value = p.notes || "";
+    form.ignore_hostkey.checked = !!p.ignore_hostkey;
+    form.legacy.checked = !!p.legacy;
+    syncKind();
+    (p.host ? form.password : form.host).focus();
+  });
   $("target-cancel").addEventListener("click", function () { form.hidden = true; });
   $("new-target").addEventListener("click", function () { showForm(null); });
 
   window.WCTargets = {
     start: function () {
       $("targets-panel").hidden = false;
+      loadPresets();
       var tools = WC().meta.tools || {};
       var missing = ["ipmitool", "ssh", "telnet"].filter(function (t) { return !tools[t]; });
       if (missing.length) {

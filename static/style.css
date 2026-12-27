@@ -140,3 +140,7 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 .pane-title { min-width: 0; flex: 0 1 auto; }
 .tb-note { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #sendbar .tb-note { align-self: center; }
+.target-form .notes-field { flex: 1 1 100%; }
+.target-form .notes-field input { width: 100%; }
+.target-notes { word-break: normal; }
+#preset-select { min-width: 22em; }

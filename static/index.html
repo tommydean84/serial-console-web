@@ -51,6 +51,11 @@
     </div>
     <form id="target-form" class="target-form" hidden autocomplete="off">
       <input type="hidden" name="id">
+      <div class="form-row" id="preset-row">
+        <label>Preset
+          <select name="preset" id="preset-select"><option value="">None (fill in below)</option></select>
+        </label>
+      </div>
       <div class="form-row">
         <label>Type
           <select name="kind">
@@ -72,6 +77,9 @@
         <label data-kind="ipmi">Cipher suite <input name="cipher" placeholder="auto" style="width:5em" title="Try 3 or 17 if the BMC refuses to connect"></label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="ignore_hostkey"> Ignore host key changes</label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="legacy"> Allow old algorithms (old switches)</label>
+      </div>
+      <div class="form-row">
+        <label class="notes-field">Notes <input name="notes" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></label>
       </div>
       <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work. Leave it empty to type it in the terminal each time.</p>
       <p class="hint" data-kind="ssh">SSH asks for the password in the terminal; nothing is stored. Connections are made from this box.</p>

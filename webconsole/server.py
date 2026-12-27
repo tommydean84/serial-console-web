@@ -57,6 +57,7 @@ class Config(object):
         self.port_globs = os.environ.get(
             "WEBCONSOLE_PORT_GLOBS", "/dev/ttyUSB* /dev/ttyACM*").split()
         self.aliases_file = os.environ.get("WEBCONSOLE_ALIASES", "/etc/webconsole/aliases.json")
+        self.presets_file = os.environ.get("WEBCONSOLE_PRESETS", "/etc/webconsole/presets.json")
         self.log_dir = os.environ.get("WEBCONSOLE_LOG_DIR", "")
         self.scrollback = int(os.environ.get("WEBCONSOLE_SCROLLBACK_BYTES", "65536"))
         self.allow_takeover = env_bool("WEBCONSOLE_ALLOW_TAKEOVER", True)
@@ -367,6 +368,35 @@ async def _body(request):
     except Exception:
         data = None
     return data if isinstance(data, dict) else {}
+
+
+PRESET_KEYS = ("group", "name", "kind", "host", "port", "user", "ipmi_iface", "cipher", "notes",
+               "ignore_hostkey", "legacy")
+
+
+def load_presets(cfg):
+    """Built-in presets, then the site's own from /etc/webconsole/presets.json."""
+    out = []
+    builtin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json")
+    for path, default_group in ((builtin, "Other"), (cfg.presets_file, "This site")):
+        try:
+            with open(path) as f:
+                items = json.load(f).get("presets", [])
+        except (OSError, ValueError, AttributeError) as e:
+            if path == builtin or not isinstance(e, FileNotFoundError):
+                log.warning("presets %s: %s", path, e)
+            continue
+        for p in items if isinstance(items, list) else []:
+            if not isinstance(p, dict) or p.get("kind") not in ("ipmi", "ssh", "telnet") or not p.get("name"):
+                continue
+            q = {k: p[k] for k in PRESET_KEYS if k in p}
+            q.setdefault("group", default_group)
+            out.append(q)
+    return out
+
+
+async def api_presets(request):
+    return web.json_response({"presets": load_presets(request.app["hub"].cfg)})
 
 
 async def api_targets(request):
@@ -727,6 +757,7 @@ def make_app(cfg=None):
     r.add_get("/api/meta", api_meta)
     r.add_get("/api/ports", api_ports)
     r.add_get("/api/targets", api_targets)
+    r.add_get("/api/presets", api_presets)
     r.add_post("/api/targets", api_target_save)
     r.add_put("/api/targets/{tid}", api_target_save)
     r.add_delete("/api/targets/{tid}", api_target_delete)

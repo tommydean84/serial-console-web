@@ -182,6 +182,28 @@ opens it once; **Save** keeps it in the list.
   switches (on AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1`).
 * **Telnet** for older gear.
 
+**Presets** fill in the form for common gear, mostly storage service ports. These are Dell
+PowerStore (Gen1/2 SOL, Gen3 SSH to iDRAC, service shell), Dell Unity (SOL, service
+shell), PowerVault ME4/ME5, HPE MSA, PowerProtect DD through iDRAC, and server BMCs
+(iDRAC, XCC, iLO, Supermicro). Each preset has notes with the password hint, how to
+set up this box's Ethernet port, and what to type after login (e.g. `connect com2` at
+a racadm prompt). The notes are saved with the connection. Presets never include a
+password. SSH presets tick **Ignore host key changes**, because every array answers on
+the same service address.
+
+Add your own presets in `/etc/webconsole/presets.json`. They are listed under "This
+site" unless you give a `group`:
+
+```json
+{"presets": [
+  {"group": "Lab", "name": "Core switch", "kind": "ssh", "host": "10.1.1.1", "user": "admin",
+   "notes": "Enable password in the vault"}
+]}
+```
+
+Keys: `group`, `name`, `kind` (`ipmi`, `ssh`, `telnet`), `host`, `port`, `user`,
+`ipmi_iface`, `cipher`, `notes`, `ignore_hostkey`, `legacy`.
+
 **BMC web interfaces** aren't proxied through the app; use an SSH SOCKS proxy through
 the box instead:
 

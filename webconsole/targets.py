@@ -63,6 +63,9 @@ def normalize(data, existing=None):
         raise TargetError("invalid port")
     t["user"] = _clean_user(data.get("user"), required=(kind == "ssh"))
     t["name"] = str(data.get("name") or "").strip()[:80] or ("%s %s" % (kind.upper(), t["host"]))
+    notes = " ".join(str(data.get("notes") or "").split())[:500]
+    if notes:
+        t["notes"] = notes
     if kind == "ipmi":
         t["ipmi_iface"] = "lan" if data.get("ipmi_iface") == "lan" else "lanplus"
         c = str(data.get("cipher", "")).strip()
