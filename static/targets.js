@@ -69,8 +69,10 @@
           '<hr><button data-act="sol-deactivate" class="secondary" title="Use when the BMC says SOL is already active">Clear stuck SOL session</button>' +
           "</div></details>";
       }
-      actions += '<button data-act="edit" class="secondary" title="Edit">Edit</button>' +
-        '<button data-act="delete" class="secondary" title="Delete">\u2715</button>';
+      if (t.can_edit !== false) {
+        actions += '<button data-act="edit" class="secondary" title="Edit">Edit</button>' +
+          '<button data-act="delete" class="secondary" title="Delete">\u2715</button>';
+      }
       var res = results[t.id];
       var key = "t:" + t.id;
       return '<div class="port target" data-id="' + esc(t.id) + '">' +
@@ -78,7 +80,9 @@
           '<div class="port-title"><input type="checkbox" class="port-select" value="' + esc(key) + '"' +
             (WC().selected[key] ? " checked" : "") + ' title="Select for Open selected together"> ' +
             '<span class="badge kind-' + t.kind + '">' + KIND_LABEL[t.kind] + "</span> " + esc(t.name) +
-            " <code>" + esc(addr) + "</code></div>" +
+            " <code>" + esc(addr) + "</code>" +
+            (t.can_edit === false ? ' <span class="badge" title="Added by an administrator. Only administrators can edit or delete it.">admin</span>' : "") +
+            "</div>" +
           (t.notes ? '<div class="port-sub target-notes">' + esc(t.notes) + "</div>" : "") +
           (state ? '<div class="port-state">' + state + "</div>" : "") +
           (res ? '<div class="port-state ' + (res.ok ? "" : "error") + '"><code>' + esc(res.text) + "</code></div>" : "") +

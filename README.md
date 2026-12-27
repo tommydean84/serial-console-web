@@ -183,6 +183,11 @@ RJ-45 pinout. FTDI-based adapters handle BREAK best.
 **New connection** on the start page adds an IPMI, SSH or telnet console. **Connect**
 opens it once; **Save** keeps it in the list.
 
+Saved connections are shared by everyone. Console users can edit and delete each
+other's. Connections an admin saved are marked **admin**: console users can still open
+them (and use Power), but only admins can edit or delete them. Connections saved
+before 0.4.20 count as an admin's.
+
 * **IPMI SOL** runs `ipmitool sol activate` from the box. **Power** offers status, on,
   soft off, hard off, cycle and reset, plus **Clear stuck SOL session**. The BMC
   password is optional; if saved, it's kept on the box (mode 600) and never sent back

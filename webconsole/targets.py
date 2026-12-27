@@ -83,6 +83,13 @@ def normalize(data, existing=None):
     return t
 
 
+def may_change(t, is_admin):
+    """Admins may change any saved connection; console users only those not
+    added by an administrator. Connections saved before owners were recorded
+    count as an administrator's."""
+    return bool(is_admin) or not t.get("owner_admin", "owner" not in t)
+
+
 def public(t):
     out = {k: v for k, v in t.items() if k != "password"}
     out["has_password"] = bool(t.get("password"))
@@ -121,11 +128,18 @@ class TargetStore(object):
             return self.temp[tid][0]
         return None
 
-    def upsert(self, data, tid=None):
+    def upsert(self, data, tid=None, owner=None, owner_admin=False):
         existing = self.saved.get(tid) if tid else None
         t = normalize(data, existing)
         tid = tid if existing else secrets.token_hex(4)
         t["id"] = tid
+        if existing:  # editing never changes who added it
+            for k in ("owner", "owner_admin"):
+                if k in existing:
+                    t[k] = existing[k]
+        else:
+            t["owner"] = owner or ""
+            t["owner_admin"] = bool(owner_admin)
         self.saved[tid] = t
         self.save()
         return t

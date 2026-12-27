@@ -27,7 +27,8 @@ from .serialport import (
     PortBusy, SerialError, SerialSettings, list_ports, resolve_port,
 )
 from .targets import (
-    POWER_ACTIONS, TargetError, TargetStore, ipmi_command, make_channel, public, session_key,
+    POWER_ACTIONS, TargetError, TargetStore, ipmi_command, make_channel, may_change, public,
+    session_key,
 )
 
 log = logging.getLogger("webconsole")
@@ -509,6 +510,7 @@ async def api_targets(request):
     out = []
     for t in sorted(hub.targets.saved.values(), key=lambda x: (x.get("name") or "").lower()):
         p = public(t)
+        p["can_edit"] = may_change(t, (auth.session_of(request) or {}).get("admin"))
         p["sessions"] = [s.status() for s in hub.sessions_for_target(t["id"])]
         out.append(p)
     return web.json_response({"targets": out})
@@ -519,19 +521,27 @@ async def api_target_save(request):
     if not hub.cfg.enable_targets:
         return _json_error("network targets are disabled", 403)
     data = await _body(request)
+    tid = request.match_info.get("tid") or data.get("id")
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
+    user, ip = client_identity(request, hub.cfg)
+    existing = hub.targets.saved.get(tid) if tid else None
+    if existing and not may_change(existing, is_admin):
+        return _json_error("Only administrators can change connections an administrator added.", 403)
     try:
-        t = hub.targets.upsert(data, request.match_info.get("tid") or data.get("id"))
+        t = hub.targets.upsert(data, tid, owner=user, owner_admin=is_admin)
     except TargetError as e:
         return _json_error(str(e))
     except OSError as e:
         return _json_error("cannot save targets: %s" % e, 500)
-    user, ip = client_identity(request, hub.cfg)
     log.info("%s@%s saved target %s (%s %s)", user, ip, t["name"], t["kind"], t["host"])
     return web.json_response({"target": public(t)})
 
 
 async def api_target_delete(request):
     hub = request.app["hub"]
+    t = hub.targets.saved.get(request.match_info["tid"])
+    if t and not may_change(t, (auth.session_of(request) or {}).get("admin")):
+        return _json_error("Only administrators can delete connections an administrator added.", 403)
     try:
         ok = hub.targets.delete(request.match_info["tid"])
     except OSError as e:
@@ -547,7 +557,10 @@ async def api_connect(request):
         return _json_error("network targets are disabled", 403)
     data = await _body(request)
     try:
-        t = hub.targets.upsert(data) if data.get("save") else hub.targets.add_temp(data)
+        user, _ = client_identity(request, hub.cfg)
+        is_admin = bool((auth.session_of(request) or {}).get("admin"))
+        t = hub.targets.upsert(data, owner=user, owner_admin=is_admin) if data.get("save") \
+            else hub.targets.add_temp(data)
     except TargetError as e:
         return _json_error(str(e))
     except OSError as e:
