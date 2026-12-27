@@ -98,6 +98,11 @@ Other packages the installer pulled in (python3, ipmitool, telnet) are left inst
 | `webconsole-users` | consoles, network consoles, Ethernet ports page |
 | `wheel` (AlmaLinux) or `sudo` (Debian) | all of that, plus the **System** page |
 
+Admins can add, delete and set passwords for console users under **Console users**
+on the System page. Each change asks for the admin's own password. Users created there
+get a web-only account with no shell and no home folder. Adding an existing Linux
+account just puts it in the group. Admins themselves are managed on the box:
+
 ```bash
 sudo useradd -m -G webconsole-users alice && sudo passwd alice   # console user
 sudo usermod -aG wheel carol                                     # admin (sudo on Debian)
@@ -256,6 +261,11 @@ Admins can **Check for updates**, **Install updates**, **Update & reboot**, **Up
 shut down**, **Reboot** and **Shut down**, and watch the update log live. Each button
 starts a fixed systemd unit allowed by a polkit rule, so the web service itself never
 runs as root.
+
+**Install updates** and the update-and-reboot/shut-down buttons also update webconsole
+when a new version is out, and **Check for updates** checks it too. When an admin
+opens a page, the box checks for a new webconsole version at most once a day (one
+`git fetch`). If there is one, admins see **Update available** in the header.
 
 **Update webconsole** updates the app itself from the git clone you installed from
 (its path is kept in `/etc/webconsole/source.conf`). It runs `git pull --ff-only` as the

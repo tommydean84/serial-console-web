@@ -76,6 +76,9 @@ class Config(object):
         if self.auth_mode not in ("pam", "proxy", "none"):
             self.auth_mode = "pam"
         self.auth_socket = os.environ.get("WEBCONSOLE_AUTH_SOCKET", "/run/webconsole-auth.sock")
+        self.users_socket = os.environ.get("WEBCONSOLE_USERS_SOCKET", "/run/webconsole-users.sock")
+        self.users_group = os.environ.get("WEBCONSOLE_USERS_GROUP", "webconsole-users")
+        self.admin_groups = os.environ.get("WEBCONSOLE_ADMIN_GROUPS", "wheel sudo").split()
         self.session_idle = float(os.environ.get("WEBCONSOLE_SESSION_IDLE_HOURS", "12")) * 3600
         self.proxy_admins = os.environ.get("WEBCONSOLE_PROXY_ADMINS", "").split()
         self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
@@ -340,8 +343,18 @@ async def api_meta(request):
     cfg = request.app["hub"].cfg
     user, ip = client_identity(request, cfg)
     sess = auth.session_of(request) or {}
+    app_update = None
+    if cfg.enable_system and sess.get("admin"):
+        try:
+            await system.auto_check()
+        except Exception as e:  # never break page loads over this
+            log.warning("update check: %s", e)
+        st = system.app_state()
+        if st.get("behind"):
+            app_update = {"behind": st["behind"], "available": st.get("available") or ""}
     return web.json_response({
         "version": __version__,
+        "app_update": app_update,
         "user": user, "ip": ip,
         "admin": bool(sess.get("admin")),
         "auth_mode": cfg.auth_mode,
@@ -568,6 +581,86 @@ async def api_system_action(request):
     return web.json_response({"ok": ok, "message": msg}, status=200 if ok else 500)
 
 
+def _console_users(cfg):
+    """Members of the console users group, with whether each can be managed."""
+    import grp
+    import pwd
+    try:
+        g = grp.getgrnam(cfg.users_group)
+    except KeyError:
+        return None
+    names = set(g.gr_mem) | {p.pw_name for p in pwd.getpwall() if p.pw_gid == g.gr_gid}
+    admin_members = set()
+    for a in cfg.admin_groups:
+        try:
+            ag = grp.getgrnam(a)
+        except KeyError:
+            continue
+        admin_members |= set(ag.gr_mem) | {p.pw_name for p in pwd.getpwall() if p.pw_gid == ag.gr_gid}
+    out = []
+    for n in sorted(names):
+        try:
+            p = pwd.getpwnam(n)
+        except KeyError:
+            continue
+        out.append({"user": n, "created_here": p.pw_gecos.split(",")[0] == "webconsole user",
+                    "admin": n in admin_members})
+    return out
+
+
+async def api_users(request):
+    err = _admin_only(request)
+    if err is not None:
+        return err
+    cfg = request.app["hub"].cfg
+    users = _console_users(cfg)
+    if users is None:
+        return _json_error("group %s doesn't exist; rerun install.sh" % cfg.users_group, 500)
+    return web.json_response({"group": cfg.users_group, "users": users})
+
+
+async def api_users_change(request):
+    err = _admin_only(request)
+    if err is not None:
+        return err
+    cfg = request.app["hub"].cfg
+    sess = auth.session_of(request) or {}
+    actor = sess.get("user")
+    if not actor or cfg.auth_mode != "pam":
+        return _json_error("user management needs PAM logins", 403)
+    data = await _body(request)
+    req = {"admin": actor, "admin_password": str(data.get("admin_password") or ""),
+           "op": data.get("op"), "user": str(data.get("user") or "").strip(),
+           "password": str(data.get("password") or "")}
+    if not req["admin_password"]:
+        return _json_error("enter your own password to confirm")
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(cfg.users_socket), 5)
+    except (OSError, asyncio.TimeoutError) as e:
+        return _json_error("user management service unavailable (%s); rerun install.sh" % e, 500)
+    try:
+        writer.write((json.dumps(req) + "\n").encode())
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), 60)
+        res = json.loads(line.decode() or "{}")
+    except (OSError, ValueError, asyncio.TimeoutError) as e:
+        return _json_error("user management service error: %s" % e, 500)
+    finally:
+        writer.close()
+    user, ip = client_identity(request, cfg)
+    log.warning("%s@%s users %s %s -> %s", user, ip, req["op"], req["user"],
+                res.get("message") or res.get("error"))
+    if not res.get("ok"):
+        return _json_error(res.get("error") or "failed")
+    if req["op"] in ("delete", "passwd"):
+        # log that person out everywhere; open terminals are closed by the kicker
+        sessions = request.app["sessions"]
+        for tok, s in list(sessions.items.items()):
+            if s.get("user") == req["user"]:
+                sessions.drop(tok)
+    return web.json_response({"ok": True, "message": res.get("message", "")})
+
+
 async def ws_handler(request):
     hub = request.app["hub"]
     cfg = hub.cfg
@@ -758,6 +851,8 @@ def make_app(cfg=None):
     r.add_get("/api/system", api_system)
     r.add_post("/api/system/{action}", api_system_action)
     r.add_get("/api/meta", api_meta)
+    r.add_get("/api/users", api_users)
+    r.add_post("/api/users", api_users_change)
     r.add_get("/api/ports", api_ports)
     r.add_get("/api/targets", api_targets)
     r.add_get("/api/presets", api_presets)

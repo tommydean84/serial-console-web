@@ -57,6 +57,31 @@ async def start(action):
     return True, "%s started" % ACTIONS[action]
 
 
+def app_state():
+    try:
+        with open(APP_STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+_last_auto = [0.0]
+
+
+async def auto_check(every=86400):
+    """Start a webconsole version check if the last one is older than a day.
+    Called when an administrator loads a page; at most one git fetch a day."""
+    now = time.time()
+    if now - _last_auto[0] < every:
+        return
+    _last_auto[0] = now
+    if now - float(app_state().get("checked") or 0) < every:
+        return
+    rc, out = await _run("systemctl", "is-active", unit("app-check"), timeout=5)
+    if out.strip() not in ("active", "activating"):
+        await start("app-check")
+
+
 def new_kernel_since(booted):
     """True if a kernel other than the running one was installed after boot.
 
@@ -97,12 +122,7 @@ async def status(log_lines=300):
         pass
     reboot_needed = (os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required")
                      or (uptime is not None and new_kernel_since(time.time() - uptime)))
-    app = {}
-    try:
-        with open(APP_STATE) as f:
-            app = json.load(f)
-    except (OSError, ValueError):
-        pass
+    app = app_state()
     try:
         with open(INSTALLED) as f:
             app["installed"] = f.read().strip()

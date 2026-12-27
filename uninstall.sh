@@ -34,7 +34,7 @@ echo "Spare-port settings it made (NetworkManager profiles webconsole-*) are del
 if [ "$PURGE" = 1 ]; then
     echo "--purge: also deletes /etc/webconsole (settings, TLS certificate),"
     echo "  /var/lib/webconsole (saved connections), /var/log/webconsole (session logs)"
-    echo "  and the 'webconsole-users' group."
+    echo "  the 'webconsole-users' group, and the accounts created on the System page."
 else
     echo "Kept: /etc/webconsole, /var/lib/webconsole, /var/log/webconsole and the"
     echo "  'webconsole-users' group (use --purge to delete them)."
@@ -53,14 +53,16 @@ fi
 # ---------------------------------------------------------------- services
 say "Stopping services"
 if have systemctl; then
-    systemctl disable --now webconsole.service webconsole-auth.socket 2>/dev/null
-    for u in $(systemctl list-units --all --plain --no-legend 'webconsole-system@*' 'webconsole-auth@*' 2>/dev/null | awk '{print $1}'); do
+    systemctl disable --now webconsole.service webconsole-auth.socket webconsole-users.socket 2>/dev/null
+    for u in $(systemctl list-units --all --plain --no-legend 'webconsole-system@*' 'webconsole-auth@*' 'webconsole-users@*' 2>/dev/null | awk '{print $1}'); do
         systemctl stop "$u" 2>/dev/null
     done
 fi
 rm -f /etc/systemd/system/webconsole.service \
       /etc/systemd/system/webconsole-auth.socket \
       /etc/systemd/system/webconsole-auth@.service \
+      /etc/systemd/system/webconsole-users.socket \
+      /etc/systemd/system/webconsole-users@.service \
       /etc/systemd/system/webconsole-system@.service
 if have systemctl; then
     systemctl daemon-reload 2>/dev/null
@@ -103,7 +105,8 @@ rm -f /usr/local/libexec/webconsole-system \
       /etc/polkit-1/rules.d/50-webconsole-networkmanager.rules \
       /etc/polkit-1/localauthority/50-local.d/50-webconsole-networkmanager.pkla \
       /etc/pam.d/webconsole \
-      /run/webconsole-auth.sock
+      /run/webconsole-auth.sock \
+      /run/webconsole-users.sock
 
 # ---------------------------------------------------------------- SELinux labels
 if have semanage; then
@@ -122,6 +125,10 @@ getent group webconsole >/dev/null && groupdel webconsole 2>/dev/null
 if [ "$PURGE" = 1 ]; then
     say "Deleting settings, saved connections and logs"
     rm -rf /etc/webconsole /var/lib/webconsole /var/log/webconsole
+    # accounts made on the System page (comment "webconsole user", no home)
+    for u in $(awk -F: '$5 == "webconsole user" {print $1}' /etc/passwd); do
+        userdel "$u" && echo "  deleted account $u"
+    done
     getent group webconsole-users >/dev/null && groupdel webconsole-users
 fi
 

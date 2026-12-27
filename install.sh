@@ -242,6 +242,8 @@ getent group webconsole-users >/dev/null || groupadd --system webconsole-users
 install -m 0644 "$SRC/deploy/pam/webconsole.$FAMILY" /etc/pam.d/webconsole
 install -m 0644 "$SRC/deploy/systemd/webconsole-auth.socket" /etc/systemd/system/webconsole-auth.socket
 install -m 0644 "$SRC/deploy/systemd/webconsole-auth@.service" /etc/systemd/system/webconsole-auth@.service
+install -m 0644 "$SRC/deploy/systemd/webconsole-users.socket" /etc/systemd/system/webconsole-users.socket
+install -m 0644 "$SRC/deploy/systemd/webconsole-users@.service" /etc/systemd/system/webconsole-users@.service
 install -m 0644 "$SRC/deploy/systemd/webconsole-system@.service" /etc/systemd/system/webconsole-system@.service
 mkdir -p /var/log/webconsole
 # Let the service user start exactly these units (update / reboot / shut down).
@@ -368,6 +370,7 @@ fi
 install -m 0644 "$SRC/deploy/systemd/webconsole.service" /etc/systemd/system/webconsole.service
 systemctl daemon-reload
 systemctl enable --now webconsole-auth.socket
+systemctl enable --now webconsole-users.socket
 systemctl enable --now webconsole
 systemctl restart webconsole
 systemctl enable lighttpd

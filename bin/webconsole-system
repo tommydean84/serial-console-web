@@ -111,6 +111,15 @@ app_check() {
 
 app_update() {
     app_src || return 1
+    as_owner git -c safe.directory="$SRC" -C "$SRC" fetch --quiet || {
+        echo "git fetch failed. Is the box online and can it reach the remote?"
+        return 1
+    }
+    if [ "$(cat "$INSTALLED" 2>/dev/null)" = "$(g rev-parse "$UPSTREAM")" ]; then
+        echo "webconsole is already up to date ($(remote_version)); nothing to install."
+        write_state 0 "$(remote_version)" ""
+        return 0
+    fi
     if [ -n "$(g status --porcelain --untracked-files=no)" ]; then
         echo "The clone in $SRC has local changes, so it was left alone:"
         g status --short --untracked-files=no
@@ -132,11 +141,19 @@ case "$action" in
     check)
         stamp "Checking for updates"
         check_updates; rc=$?
-        stamp "Check finished (exit $rc)" ;;
+        stamp "Check finished (exit $rc)"
+        if [ -f "$SOURCE_CONF" ]; then
+            stamp "Checking for a new webconsole version"
+            app_check
+        fi ;;
     update|update-reboot|update-poweroff)
         stamp "Installing updates"
         install_updates; rc=$?
         stamp "Updates finished (exit $rc)"
+        if [ -f "$SOURCE_CONF" ]; then
+            stamp "Updating webconsole"
+            app_update || echo "webconsole was not updated (see above); the system updates are still installed."
+        fi
         if [ "$action" != update ]; then
             if [ $rc -ne 0 ]; then
                 echo "Not going to ${action#update-} because the update failed. Check the messages above."

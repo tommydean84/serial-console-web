@@ -1,0 +1,13 @@
+[Unit]
+Description=Web console user management socket
+
+[Socket]
+ListenStream=/run/webconsole-users.sock
+SocketUser=root
+SocketGroup=webconsole
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

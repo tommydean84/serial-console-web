@@ -144,3 +144,4 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 .target-form .notes-field textarea { width: 100%; box-sizing: border-box; resize: none; overflow: hidden; line-height: 1.4; }
 .target-notes { word-break: normal; }
 #preset-select { min-width: 22em; }
+.update-notice { color: #f0b429; font-weight: 600; margin-right: 6px; }

@@ -41,6 +41,25 @@
     <p class="hint">Open consoles are closed when the box goes down.</p>
     <p id="msg"></p>
   </section>
+  <section class="panel" id="users-panel">
+    <div class="panel-head">
+      <h2>Console users</h2>
+      <span class="muted">non-admin members of <code id="users-group">webconsole-users</code></span>
+    </div>
+    <table class="hosts users" id="users-table"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table>
+    <form id="user-form" class="target-form" autocomplete="off">
+      <div class="form-row" style="align-items:flex-end">
+        <label>User name <input name="user" size="16" autocomplete="off" spellcheck="false"></label>
+        <label>Password <input name="password" type="password" size="16" autocomplete="new-password" placeholder="8+ characters"></label>
+        <label>Your password <input name="admin_password" type="password" size="16" autocomplete="current-password" placeholder="to confirm"></label>
+        <button type="submit" data-op="add">Add user</button>
+        <button type="submit" data-op="passwd" class="secondary">Set password</button>
+        <button type="submit" data-op="delete" class="danger">Delete</button>
+      </div>
+      <p class="hint">New users get a web-only account (no shell, no home folder). Adding an existing Linux account just puts it in the group; it keeps its own password unless you set one. Delete removes accounts created here, and only takes other accounts out of the group. Administrators (wheel/sudo) are managed on the box itself.</p>
+      <p id="user-msg"></p>
+    </form>
+  </section>
   <section class="panel">
     <div class="panel-head"><h2>Log</h2><span class="muted">/var/log/webconsole/system.log</span></div>
     <pre id="log" class="syslog">Loading…</pre>

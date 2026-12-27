@@ -1,0 +1,24 @@
+[Unit]
+Description=Web console user management (System page)
+Documentation=file:///opt/webconsole/README.md
+
+[Service]
+# Runs as root because it adds and removes Linux accounts. It only touches
+# non-admin members of webconsole-users, and every request must carry the
+# acting administrator's own password (checked with PAM).
+ExecStart=/opt/webconsole/venv/bin/python -m webconsole.useradmin
+WorkingDirectory=/opt/webconsole
+EnvironmentFile=-/etc/webconsole/webconsole.env
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=90
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes

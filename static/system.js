@@ -86,6 +86,60 @@
     }).catch(function (e) { setMsg(e.message, true); });
   });
 
+  // ------------------------------------------------------------- console users
+  function esc(t) {
+    return String(t == null ? "" : t).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function userMsg(t, err) { $("user-msg").textContent = t || ""; $("user-msg").className = err ? "error" : "hint"; }
+  function loadUsers() {
+    fetch("api/users", { credentials: "same-origin" }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "HTTP " + r.status); return d; });
+    }).then(function (d) {
+      $("users-group").textContent = d.group;
+      var rows = d.users.filter(function (u) { return !u.admin; }).map(function (u) {
+        return '<tr data-user="' + esc(u.user) + '"><td><b>' + esc(u.user) + "</b></td><td class=\"muted\">" +
+          (u.created_here ? "web-only account" : "existing Linux account") + '</td><td class="row-actions">' +
+          '<button class="secondary" data-pick="passwd">Set password</button> ' +
+          '<button class="secondary" data-pick="delete">' + (u.created_here ? "Delete" : "Remove") + "</button></td></tr>";
+      });
+      var admins = d.users.filter(function (u) { return u.admin; }).map(function (u) { return esc(u.user); });
+      $("users-table").innerHTML = "<tbody>" + (rows.join("") || '<tr><td class="muted">No console users yet.</td></tr>') +
+        (admins.length ? '<tr><td colspan="3" class="muted">Also in the group, but administrators: ' + admins.join(", ") + "</td></tr>" : "") +
+        "</tbody>";
+    }).catch(function (e) { $("users-table").innerHTML = '<tbody><tr><td class="error">' + esc(e.message) + "</td></tr></tbody>"; });
+  }
+  var userOp = "add";
+  $("users-table").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-pick]");
+    if (!b) return;
+    var f = $("user-form");
+    f.user.value = b.closest("tr").getAttribute("data-user");
+    userMsg(b.getAttribute("data-pick") === "passwd" ? "Type the new password and your own password, then press Set password." :
+      "Type your own password, then press Delete.");
+    (b.getAttribute("data-pick") === "passwd" ? f.password : f.admin_password).focus();
+  });
+  $("user-form").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-op]");
+    if (b) userOp = b.getAttribute("data-op");
+  });
+  $("user-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target, body = { op: userOp, user: f.user.value.trim(), password: f.password.value, admin_password: f.admin_password.value };
+    if (!body.user) { userMsg("Enter a user name.", true); return; }
+    if (!body.admin_password) { userMsg("Enter your own password to confirm.", true); f.admin_password.focus(); return; }
+    if (userOp === "delete" && !confirm("Delete or remove " + body.user + "? They are logged out at once.")) return;
+    if (userOp !== "delete" && body.password && body.password.length < 8) { userMsg("Passwords need at least 8 characters.", true); return; }
+    userMsg("Working\u2026");
+    Array.prototype.forEach.call(f.querySelectorAll("button"), function (x) { x.disabled = true; });
+    fetch("api/users", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "HTTP " + r.status); return d; }); })
+      .then(function (d) { userMsg(d.message); f.password.value = ""; f.admin_password.value = ""; if (userOp !== "passwd") f.user.value = ""; loadUsers(); })
+      .catch(function (e) { userMsg(e.message, true); })
+      .then(function () { Array.prototype.forEach.call(f.querySelectorAll("button"), function (x) { x.disabled = false; }); });
+  });
+
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
@@ -95,6 +149,7 @@
       return;
     }
     poll();
+    if (m.auth_mode === "pam") loadUsers(); else $("users-panel").hidden = true;
     setInterval(function () { if (!document.hidden) poll(); }, 2000);
   });
 })();

@@ -21,6 +21,23 @@
     realFetch("api/logout", { method: "POST", credentials: "same-origin" })
       .catch(function () {}).then(function () { location.href = "login.html"; });
   };
+  // Administrators see "Update available" in the header when the daily check
+  // found a newer webconsole.
+  document.addEventListener("DOMContentLoaded", function () {
+    var nav = document.querySelector("nav.who");
+    if (!nav || /login\.html$/.test(location.pathname)) return;
+    realFetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (m) {
+        if (!m || !m.app_update || document.getElementById("update-notice")) return;
+        var a = document.createElement("a");
+        a.id = "update-notice";
+        a.href = "system.html";
+        a.className = "update-notice";
+        a.textContent = "Update available" + (m.app_update.available ? " (" + m.app_update.available + ")" : "");
+        a.title = m.app_update.behind + " new change(s). Update from the System page.";
+        nav.insertBefore(a, nav.firstChild);
+      }).catch(function () {});
+  });
   document.addEventListener("click", function (ev) {
     var a = ev.target.closest && ev.target.closest("[data-logout]");
     if (a) { ev.preventDefault(); window.WCLogout(); }
