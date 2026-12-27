@@ -72,9 +72,17 @@ async def run():
         print("ok   watcher sees scrollback, cannot type or BREAK")
 
         await b.send_str(json.dumps({"type": "take_control"}))
-        n = await first(a, is_type("notice"))
-        assert "took control" in n["message"]
-        print("ok   takeover demotes previous owner")
+        req = await first(a, is_type("control_request"))
+        assert req["user"] == "bob"
+        await a.send_str(json.dumps({"type": "control_answer", "id": req["id"], "allow": False}))
+        await first(b, lambda d: isinstance(d, dict) and "declined" in d.get("message", ""))
+        print("ok   asking for control: owner sees the request and can deny")
+        await b.send_str(json.dumps({"type": "take_control"}))
+        req = await first(a, is_type("control_request"))
+        await a.send_str(json.dumps({"type": "control_answer", "id": req["id"], "allow": True}))
+        await first(a, lambda d: isinstance(d, dict) and "has control now" in d.get("message", ""))
+        st = await first(b, lambda d: isinstance(d, dict) and d.get("type") == "status" and d["you"]["role"] == "control")
+        print("ok   allowing hands control over and demotes the previous owner")
         await a.close()
         await b.close()
         await asyncio.sleep(0.3)
