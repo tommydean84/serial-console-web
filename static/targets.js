@@ -47,7 +47,8 @@
         state = '<span class="badge busy">In use</span> by <b>' + esc(busy.controller.user) + "</b> from " +
           esc(busy.controller.ip) + " for " + WC().ago(busy.controller.since);
         actions += (meta.allow_view ? '<button data-act="view" class="secondary">Watch</button>' : "") +
-          (meta.allow_takeover ? '<button data-act="takeover" class="danger">Take over</button>' : "");
+          (meta.allow_takeover ? (WC().mayForce(busy.controller) ? '<button data-act="takeover" class="danger">Take over</button>' :
+            '<button data-act="takeover" data-ask="1">Ask for control</button>') : "");
       } else if (sessions.length) {
         state = '<span class="badge busy">' + sessions.length + " open</span> " + sessions.map(function (s) {
           return s.controller ? esc(s.controller.user) : "";
@@ -131,7 +132,7 @@
     if (act === "open") openTerminal(t.id, "control");
     else if (act === "view") openTerminal(t.id, "view");
     else if (act === "takeover") {
-      if (confirm("Take control of " + t.name + "? The current user becomes read-only.")) openTerminal(t.id, "takeover");
+      if (ev.target.closest("[data-ask]") || confirm("Take control of " + t.name + "? The current user becomes read-only.")) openTerminal(t.id, "takeover");
     } else if (act === "power") {
       if (arg !== "status" && arg !== "on" &&
           !confirm("Power " + arg + " " + t.name + " (" + t.host + ")?\n\nThis affects the real machine.")) return;

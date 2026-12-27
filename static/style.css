@@ -145,3 +145,5 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 .target-notes { word-break: normal; }
 #preset-select { min-width: 22em; }
 .update-notice { color: #f0b429; font-weight: 600; margin-right: 6px; }
+.ctl-request { padding: 8px 12px; font-size: 13px; background: #3a3214; border-bottom: 1px solid var(--line); color: #f5e3a3; }
+.ctl-request button { margin-left: 6px; }

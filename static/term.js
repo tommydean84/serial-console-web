@@ -8,7 +8,7 @@
   var mode = params.get("mode") || "control";
   var OPTS = "webconsole.termopts";
 
-  var ws = null, myRole = null, session = null, closedByServer = false, retries = 0;
+  var ws = null, myRole = null, session = null, closedByServer = false, retries = 0, me = null;
   var enc = new TextEncoder();
 
   // ---------------------------------------------------------------- options
@@ -51,7 +51,7 @@
   function sendJSON(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 
   term.onData(function (data) {
-    if (myRole !== "control") { flash("You are watching read-only. Use \u201cTake control\u201d to type."); return; }
+    if (myRole !== "control") { flash("You are watching read-only. Use \u201c" + $("btn-control").textContent + "\u201d to type."); return; }
     if (data === "\r") data = opts.enter === "crlf" ? "\r\n" : opts.enter === "lf" ? "\n" : "\r";
     else if (data === "\x7f" && opts.bs === "bs") data = "\x08";
     sendBytes(enc.encode(data));
@@ -120,6 +120,32 @@
     $("btn-reconnect").hidden = state !== "disconnected";
   }
 
+  // Same rule as the server: admins take control from console users, the same
+  // person takes it from their other tab, everyone else has to ask.
+  function mustAsk() {
+    var c = session && session.controller;
+    if (!c || !me || c.id === me.id) return false;
+    return !(c.user === me.user || (me.admin && !c.admin));
+  }
+
+  // Someone asked the person typing here for control: Allow / Deny bar.
+  function showRequest(m) {
+    var bar = document.createElement("div");
+    bar.className = "ctl-request";
+    bar.setAttribute("data-id", m.id);
+    bar.innerHTML = "<span></span> <button data-allow=\"1\">Allow</button> <button class=\"secondary\" data-allow=\"0\">Deny</button>";
+    bar.firstChild.textContent = m.user + " (" + m.ip + ") asks for control of this console. If you allow it, you will watch read-only.";
+    bar.addEventListener("click", function (ev) {
+      var b = ev.target.closest("button[data-allow]");
+      if (!b) return;
+      sendJSON({ type: "control_answer", id: m.id, allow: b.getAttribute("data-allow") === "1" });
+      bar.remove();
+      term.focus();
+    });
+    $("notice").parentNode.insertBefore(bar, $("notice"));
+    setTimeout(function () { bar.remove(); }, (m.timeout || 60) * 1000);
+  }
+
   function updateRole() {
     var r = $("role");
     var ctl = myRole === "control";
@@ -129,7 +155,7 @@
     if (!ctl && script) script.stop();
     var b = $("btn-control");
     b.hidden = !myRole;
-    b.textContent = ctl ? "Release control" : "Take control";
+    b.textContent = ctl ? "Release control" : mustAsk() ? "Ask for control" : "Take control";
     if (session) {
       portId = session.port;
       $("title").textContent = portId + "  " + session.summary;
@@ -156,10 +182,11 @@
   function connect(m) {
     closedByServer = false;
     setConn("connecting");
-    ws = new WebSocket(wsUrl(m));
+    var sock = ws = new WebSocket(wsUrl(m));
     ws.binaryType = "arraybuffer";
-    ws.onopen = function () { setConn("connected"); };
+    ws.onopen = function () { if (sock === ws) setConn("connected"); };
     ws.onmessage = function (ev) {
+      if (sock !== ws) return;  // an older connection that is closing
       if (typeof ev.data !== "string") {
         var bytes = new Uint8Array(ev.data);
         term.write(bytes);
@@ -171,6 +198,7 @@
       handle(msg);
     };
     ws.onclose = function () {
+      if (sock !== ws) return;  // replaced by a newer connection (e.g. after "busy")
       var hadSession = myRole !== null;
       setConn("disconnected");
       myRole = null;
@@ -193,6 +221,7 @@
         retries = 0;
         var firstStatus = myRole === null;
         session = msg.session;
+        me = msg.you;
         myRole = msg.you.role;
         mode = myRole;
         updateRole();
@@ -214,12 +243,25 @@
         flash(msg.message, true, "error");
         term.writeln("\x1b[31m" + msg.message + "\x1b[0m");
         if (s && s.controller) {
-          if (msg.allow_view && confirm(portId + " is in use by " + who + ".\n\nWatch the session read-only?\n(You can take control from the toolbar afterwards" +
-              (msg.allow_takeover ? ")" : ", if the admin allows it)"))) {
+          if (msg.can_force && msg.allow_view) {
+            if (confirm(portId + " is in use by " + who + ".\n\nTake control now? They become read-only.\n(Cancel to just watch.)")) {
+              params.set("mode", "takeover"); connect("takeover");
+            } else { params.set("mode", "view"); connect("view"); }
+          } else if (msg.allow_takeover && msg.allow_view) {
+            if (confirm(portId + " is in use by " + who + ".\n\nAsk " + s.controller.user + " for control? You watch read-only until they answer.\n(Cancel to just watch.)")) {
+              params.set("mode", "takeover"); connect("takeover");
+            } else { params.set("mode", "view"); connect("view"); }
+          } else if (msg.allow_view && confirm(portId + " is in use by " + who + ".\n\nWatch the session read-only?")) {
             params.set("mode", "view");
             connect("view");
           }
         }
+        break;
+      case "control_request":
+        showRequest(msg);
+        break;
+      case "control_request_done":
+        Array.prototype.forEach.call(document.querySelectorAll('.ctl-request[data-id="' + msg.id + '"]'), function (el) { el.remove(); });
         break;
       case "notice":
         flash(msg.message, true);

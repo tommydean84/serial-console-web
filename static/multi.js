@@ -135,7 +135,9 @@
     this.q(".pane-break").disabled = !ctl;
     var b = this.q(".pane-control");
     b.hidden = !this.role;
-    b.textContent = ctl ? "Release" : "Take control";
+    var c = this.session && this.session.controller, me = this.me;
+    var ask = !ctl && c && me && c.id !== me.id && !(c.user === me.user || (me.admin && !c.admin));
+    b.textContent = ctl ? "Release" : ask ? "Ask for control" : "Take control";
     if (this.session) {
       this.q(".pane-title").textContent = this.session.port + "  " + this.session.summary;
       this.q(".pane-break").hidden = !this.session.supports_break;
@@ -164,8 +166,9 @@
     var base = location.pathname.replace(/[^\/]*$/, "");
     var ws = this.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "ws?" + p.toString());
     ws.binaryType = "arraybuffer";
-    ws.onopen = function () { self.setConn("connected"); };
+    ws.onopen = function () { if (ws === self.ws) self.setConn("connected"); };
     ws.onmessage = function (ev) {
+      if (ws !== self.ws) return;  // an older connection that is closing
       if (typeof ev.data !== "string") {
         var bytes = new Uint8Array(ev.data);
         self.term.write(bytes);
@@ -176,6 +179,7 @@
       self.handle(m);
     };
     ws.onclose = function () {
+      if (ws !== self.ws) return;
       self.setConn("disconnected");
       self.role = null;
       self.update();
@@ -196,6 +200,7 @@
         this.retries = 0;
         var first = this.role === null;
         this.session = m.session;
+        this.me = m.you;
         this.role = m.you.role;
         this.mode = this.role;
         this.update();
@@ -219,18 +224,33 @@
         var html = esc(m.message);
         if (m.session && m.session.controller) {
           if (m.allow_view) html += ' <button class="secondary" data-act="view">Watch</button>';
-          if (m.allow_takeover) html += ' <button class="danger" data-act="takeover">Take over</button>';
+          if (m.can_force) html += ' <button class="danger" data-act="takeover">Take over</button>';
+          else if (m.allow_takeover) html += ' <button data-act="takeover">Ask for control</button>';
         }
         this.msg(html, "error");
         this.q(".pane-msg").onclick = function (ev) {
           var a = ev.target.getAttribute("data-act");
           if (!a) return;
-          if (a === "takeover" && !confirm("Take control of " + self.portId + "? The current user becomes read-only.")) return;
+          if (a === "takeover" && m.can_force && !confirm("Take control of " + self.portId + "? The current user becomes read-only.")) return;
           self.connect(a);
         };
         break;
       case "notice":
         this.msg(esc(m.message));
+        break;
+      case "control_request":
+        this.pendingReq = m.id;
+        this.msg(esc(m.user + " (" + m.ip + ") asks for control. ") +
+          '<button data-allow="1">Allow</button> <button class="secondary" data-allow="0">Deny</button>');
+        this.q(".pane-msg").onclick = function (ev) {
+          var a = ev.target.getAttribute("data-allow");
+          if (a === null) return;
+          self.json({ type: "control_answer", id: m.id, allow: a === "1" });
+          self.msg(null);
+        };
+        break;
+      case "control_request_done":
+        if (this.pendingReq === m.id) { this.pendingReq = null; this.msg(null); }
         break;
       case "error":
         if (this.role === null) this.closedByServer = true;

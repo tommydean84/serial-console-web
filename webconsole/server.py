@@ -134,18 +134,29 @@ def proxy_identity(request, cfg):
 # --------------------------------------------------------------------------
 
 class Client(object):
-    def __init__(self, ws, user, ip, role):
+    def __init__(self, ws, user, ip, role, admin=False):
         self.ws = ws
         self.user = user
         self.ip = ip
         self.role = role  # "control" or "view"
+        self.admin = admin
         self.since = time.time()
         self.id = secrets.token_hex(4)
         self.token = None  # login session that opened this terminal
 
     def info(self):
         return {"id": self.id, "user": self.user, "ip": self.ip,
-                "role": self.role, "since": self.since}
+                "role": self.role, "since": self.since, "admin": self.admin}
+
+
+def can_force(req, ctl):
+    """May req take control from ctl without asking? Yes if nobody has it, if
+    it's the same person (another tab), or if an administrator takes it from
+    a console user. Everyone else has to ask."""
+    return ctl is None or req.user == ctl.user or (req.admin and not ctl.admin)
+
+
+REQUEST_TIMEOUT = 60
 
 
 class Session(object):
@@ -166,6 +177,7 @@ class Session(object):
         self.write_lock = asyncio.Lock()
         self.logfile = None
         self.closed = False
+        self.pending = collections.OrderedDict()  # request id -> requesting Client
 
     @property
     def controller(self):
@@ -271,6 +283,81 @@ class Session(object):
                 msg["note"] = note
             await self._safe_send(c, json.dumps(msg))
 
+    async def _notice(self, c, message):
+        await self._safe_send(c, json.dumps({"type": "notice", "message": message}))
+
+    async def _cancel_requests(self, note):
+        """Control changed hands: drop open requests (the old owner can't answer them)."""
+        old = list(self.pending.items())
+        self.pending.clear()
+        for rid, req in old:
+            for c in self.clients:
+                await self._safe_send(c, json.dumps({"type": "control_request_done", "id": rid}))
+            if req in self.clients and req.role != "control":
+                await self._notice(req, note)
+
+    async def give_control(self, req, note):
+        ctl = self.controller
+        if ctl is not None and ctl is not req:
+            ctl.role = "view"
+            await self._notice(ctl, "%s (%s) has control now. You are watching read-only." % (req.user, req.ip))
+        req.role = "control"
+        self.pending = collections.OrderedDict((k, v) for k, v in self.pending.items() if v is not req)
+        await self._cancel_requests("Control changed hands to %s; ask again if you still need it." % req.user)
+        log.info("%s@%s has control of %s", req.user, req.ip, self.label)
+        await self.broadcast_status(note)
+
+    async def request_control(self, req):
+        """req wants to type. Grant, force or ask the current owner."""
+        ctl = self.controller
+        if ctl is req:
+            return
+        if can_force(req, ctl):
+            note = "%s took control" % req.user if ctl is None or ctl.user == req.user else \
+                "%s (admin) took control from %s" % (req.user, ctl.user)
+            return await self.give_control(req, note)
+        if not self.cfg.allow_takeover:
+            return await self._notice(req, "Asking for control is turned off on this server.")
+        if req in self.pending.values():
+            return await self._notice(req, "Still waiting for %s to answer." % ctl.user)
+        rid = secrets.token_hex(4)
+        self.pending[rid] = req
+        await self._safe_send(ctl, json.dumps({
+            "type": "control_request", "id": rid, "user": req.user, "ip": req.ip,
+            "timeout": REQUEST_TIMEOUT}))
+        await self._notice(req, "Asked %s for control. You are watching read-only until they answer." % ctl.user)
+        log.info("%s@%s asked %s for control of %s", req.user, req.ip, ctl.user, self.label)
+        asyncio.get_event_loop().call_later(
+            REQUEST_TIMEOUT, lambda: asyncio.ensure_future(self._expire(rid, ctl)))
+
+    async def _expire(self, rid, ctl):
+        req = self.pending.pop(rid, None)
+        if req is None:
+            return
+        await self._safe_send(ctl, json.dumps({"type": "control_request_done", "id": rid}))
+        if req in self.clients:
+            await self._notice(req, "%s didn't answer. Ask again, or ask an administrator." % ctl.user)
+
+    async def answer_request(self, ctl, rid, allow):
+        if ctl is not self.controller:
+            return
+        req = self.pending.pop(rid, None)
+        await self._safe_send(ctl, json.dumps({"type": "control_request_done", "id": rid}))
+        if req is None or req not in self.clients:
+            return
+        if allow:
+            await self.give_control(req, "%s handed control to %s" % (ctl.user, req.user))
+        else:
+            log.info("%s declined %s's request for %s", ctl.user, req.user, self.label)
+            await self._notice(req, "%s declined your request for control." % ctl.user)
+
+    async def control_freed(self):
+        """Nobody has control any more: hand it to the longest-waiting asker."""
+        for rid, req in list(self.pending.items()):
+            if req in self.clients:
+                return await self.give_control(req, "%s has control now (the previous owner left)" % req.user)
+        self.pending.clear()
+
     async def add(self, client):
         self.clients.append(client)
         if self.scrollback:
@@ -279,10 +366,13 @@ class Session(object):
     async def remove(self, client):
         if client in self.clients:
             self.clients.remove(client)
+        self.pending = collections.OrderedDict((k, v) for k, v in self.pending.items() if v is not client)
         if not self.clients:
             await self.close()
         else:
             await self.broadcast_status("%s (%s) disconnected" % (client.user, client.role))
+            if client.role == "control" and self.controller is None and self.pending:
+                await self.control_freed()
 
     async def close(self, reason=None):
         if self.closed:
@@ -667,6 +757,7 @@ async def ws_handler(request):
     q = request.query
     user, ip = client_identity(request, cfg)
     mode = q.get("mode", "control")  # control | view | takeover
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
 
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=1 << 20)
     await ws.prepare(request)
@@ -724,31 +815,28 @@ async def ws_handler(request):
             except (SerialError, ChannelError, OSError) as e:
                 return await fail(str(e))
             hub.sessions[key] = session
-            client = Client(ws, user, ip, "control")
+            client = Client(ws, user, ip, "control", admin=is_admin)
             log.info("%s@%s opened %s", user, ip, desc)
         else:
             ctl = session.controller
             if mode == "control" and ctl is not None:
+                me = Client(None, user, ip, "view", admin=is_admin)
                 return await fail(
                     "%s is in use by %s from %s" % (session.label, ctl.user, ctl.ip),
                     code="busy", session=session.status(),
-                    allow_view=cfg.allow_view, allow_takeover=cfg.allow_takeover)
+                    allow_view=cfg.allow_view, allow_takeover=cfg.allow_takeover,
+                    can_force=can_force(me, ctl))
             if mode == "view" and not cfg.allow_view:
                 return await fail("Watching sessions is disabled on this server.")
-            if mode == "takeover":
-                if not cfg.allow_takeover:
-                    return await fail("Taking over sessions is disabled on this server.")
-                if ctl is not None:
-                    ctl.role = "view"
-                    await session._safe_send(ctl, json.dumps({
-                        "type": "notice",
-                        "message": "%s (%s) took control. You are now watching read-only." % (user, ip)}))
-                    log.info("%s@%s took over %s from %s", user, ip, session.label, ctl.user)
-            client = Client(ws, user, ip, "view" if mode == "view" else "control")
+            # "takeover" joins as a watcher, then takes control (admin over a
+            # console user, or the same person) or asks the owner for it.
+            client = Client(ws, user, ip, "control" if mode == "control" else "view", admin=is_admin)
         client.token = request.cookies.get(auth.COOKIE)
         await session.add(client)
 
     await session.broadcast_status("%s joined (%s)" % (user, client.role))
+    if mode == "takeover" and client.role != "control":
+        await session.request_control(client)
 
     try:
         async for msg in ws:
@@ -782,20 +870,15 @@ async def handle_command(session, client, cmd):
     if t == "ping":
         return await reply(type="pong")
     if t == "take_control":
-        if not session.cfg.allow_takeover and session.controller is not None:
-            return await reply(type="error", message="Taking over is disabled.")
-        ctl = session.controller
-        if ctl is not None and ctl is not client:
-            ctl.role = "view"
-            await session._safe_send(ctl, json.dumps({
-                "type": "notice",
-                "message": "%s took control. You are now watching read-only." % client.user}))
-        client.role = "control"
-        return await session.broadcast_status("%s took control" % client.user)
+        return await session.request_control(client)
+    if t == "control_answer":
+        return await session.answer_request(client, str(cmd.get("id", "")), bool(cmd.get("allow")))
     if t == "release_control":
         if client.role == "control":
             client.role = "view"
             await session.broadcast_status("%s released control" % client.user)
+            if session.pending:
+                await session.control_freed()
         return
     if client.role != "control":
         if t in ("resize", "get_lines"):

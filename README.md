@@ -15,7 +15,7 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **Upload script:** send a text file of commands, one line at a time
 * **Multi-console view:** open several ports tiled in one tab and type into all of them
   at once, or send commands from a shared command box
-* One person controls a port at a time; others can **watch** or **take over**
+* One person controls a port at a time; others can **watch** or **ask for control**
 * **Network consoles:** IPMI Serial-over-LAN (with power control), SSH and telnet
 * **Ethernet ports page:** set up a spare port to reach a BMC on a direct cable
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
@@ -119,7 +119,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 |---|---|---|
 | `WEBCONSOLE_PORT_GLOBS` | `/dev/ttyUSB* /dev/ttyACM*` | Devices that can be opened. Add `/dev/ttyS*` for built-in RS-232 |
 | `WEBCONSOLE_LOG_DIR` | `/var/log/webconsole` | Log every session on the box. Empty to disable |
-| `WEBCONSOLE_ALLOW_VIEW` / `_TAKEOVER` | `yes` | Others may watch / take over an open port |
+| `WEBCONSOLE_ALLOW_VIEW` / `_TAKEOVER` | `yes` | Others may watch / ask for control of an open port |
 | `WEBCONSOLE_DEFAULT_BAUD` | `9600` | |
 | `WEBCONSOLE_LOGIN_GROUPS` | `webconsole-users wheel sudo` | Who may log in |
 | `WEBCONSOLE_ADMIN_GROUPS` | `wheel sudo` | Who gets the System page |
@@ -146,7 +146,11 @@ under each port on the page; no restart needed.
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
   pause for slow commands.
 * If someone else has a port open you'll see who, and can **Watch** (read-only) or
-  **Take over**. minicom, screen and picocom on the box also see the port as busy.
+  **Ask for control**. The person typing gets an **Allow / Deny** bar; with no answer in
+  60 seconds the request lapses. If they close their tab, control passes to whoever
+  asked. Admins can **Take over** from console users without asking, and anyone can
+  take a port back from their own other tab. minicom, screen and picocom on the box
+  also see the port as busy.
 
 ### Several devices at once
 

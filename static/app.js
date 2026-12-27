@@ -14,6 +14,12 @@
     b.textContent = ids.length ? "Open " + ids.length + " selected together" : "Open selected together";
   }
 
+  // Admins take control from console users and anyone from their own other
+  // tab; otherwise the owner is asked (same rule as the server).
+  function mayForce(c) {
+    var m = (window.WC && window.WC.meta) || {};
+    return !c || c.user === m.user || (!!m.admin && !c.admin);
+  }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -78,7 +84,9 @@
           esc(s.controller.ip) + " for " + ago(s.controller.since) + " at " + esc(s.summary) +
           (s.viewers.length ? " · " + s.viewers.length + " watching" : "");
         actions = (meta.allow_view ? '<button data-port="' + esc(p.id) + '" data-mode="view" class="secondary">Watch</button>' : "") +
-          (meta.allow_takeover ? '<button data-port="' + esc(p.id) + '" data-mode="takeover" class="danger">Take over</button>' : "");
+          (meta.allow_takeover ? (mayForce(s.controller) ?
+            '<button data-port="' + esc(p.id) + '" data-mode="takeover" class="danger">Take over</button>' :
+            '<button data-port="' + esc(p.id) + '" data-mode="takeover" data-ask="1">Ask for control</button>') : "");
       } else if (s) {
         state = '<span class="badge busy">Open</span> (watchers only) at ' + esc(s.summary);
         actions = '<button data-port="' + esc(p.id) + '" data-mode="takeover">Take control</button>';
@@ -118,7 +126,7 @@
     var b = ev.target.closest("button[data-port]");
     if (!b) return;
     var mode = b.getAttribute("data-mode");
-    if (mode === "takeover" && !confirm("Take control of this port? The current user will be switched to read-only.")) return;
+    if (mode === "takeover" && !b.hasAttribute("data-ask") && !confirm("Take control of this port? The current user will be switched to read-only.")) return;
     openTerminal(b.getAttribute("data-port"), mode);
   });
   $("ports").addEventListener("change", function (ev) {
@@ -155,7 +163,7 @@
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     meta = m;
     $("hostname").textContent = "on " + m.hostname;
-    window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago };
+    window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago, mayForce: mayForce };
     if (m.net) $("net-link").hidden = false;
     if (m.system) $("system-link").hidden = false;
     if (m.auth_mode === "pam") $("logout-link").hidden = false;
