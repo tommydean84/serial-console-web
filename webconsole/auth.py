@@ -8,6 +8,7 @@ Modes (WEBCONSOLE_AUTH):
 """
 
 import asyncio
+import os
 import json
 import secrets
 import time
@@ -174,16 +175,61 @@ def routes(app, cfg, sessions, identity, log):
     app.router.add_get("/api/auth", whoami)
 
 
-def kick_idle_sockets_task(hub, sessions, interval=3):
-    """Cut off terminals whose login ended (logout or idle timeout).
+def current_groups(user):
+    """Group names of a Linux user right now (None if the account is gone).
+    os.getgrouplist goes through NSS, so it is cheap and works with sssd/LDAP."""
+    import grp
+    import pwd
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return None
+    names = set()
+    for gid in os.getgrouplist(user, pw.pw_gid):
+        try:
+            names.add(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            pass
+    return names
+
+
+def recheck_memberships(sessions, login_groups, admin_groups):
+    """End logins whose account left the login groups (or was deleted) on the
+    box, and follow admin group changes. Runs about once a minute."""
+    cache = {}
+    for tok, s in list(sessions.items.items()):
+        user = s.get("user")
+        if user not in cache:
+            try:
+                cache[user] = current_groups(user)
+            except Exception:
+                cache[user] = False  # lookup trouble: leave this login alone
+        groups = cache[user]
+        if groups is False:
+            continue
+        if groups is None or not login_groups.intersection(groups):
+            sessions.drop(tok)
+            continue
+        s["admin"] = bool(admin_groups.intersection(groups))
+
+
+def kick_idle_sockets_task(hub, sessions, interval=3, recheck_every=20):
+    """Cut off terminals whose login ended (logout, idle timeout, or the
+    account was taken out of the login groups on the box).
 
     An open terminal counts as activity: every check touches its session.
     """
+    cfg = hub.cfg
+    login_groups = set((os.environ.get("WEBCONSOLE_LOGIN_GROUPS") or "webconsole-users wheel sudo").split())
+    admin_groups = set(getattr(cfg, "admin_groups", None) or ["wheel", "sudo"])
+
     async def run():
         n = 0
         while True:
             await asyncio.sleep(interval)
             n += 1
+            if cfg.auth_mode == "pam" and n % recheck_every == 0:
+                recheck_memberships(sessions, login_groups, admin_groups)
             for s in list(hub.sessions.values()):
                 for c in list(s.clients):
                     tok = getattr(c, "token", None)

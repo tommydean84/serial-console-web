@@ -109,7 +109,10 @@ sudo usermod -aG wheel carol                                     # admin (sudo o
 ```
 
 `root` can't log in to the web page. A login ends on **Log out** or after 12 hours
-without activity (an open terminal counts as activity).
+without activity (an open terminal counts as activity). Group changes made on the box
+apply within a minute. Someone taken out of the groups (or deleted) is logged out and
+their terminals close, and adding or removing `wheel`/`sudo` changes their admin rights
+without logging in again.
 
 ### Settings
 
