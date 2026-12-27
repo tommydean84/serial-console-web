@@ -92,6 +92,8 @@ else
 fi
 rm -f /etc/tmpfiles.d/webconsole-lighttpd.conf
 rm -f /etc/modules-load.d/webconsole.conf
+rm -f /etc/udev/rules.d/99-webconsole-serial.rules
+udevadm control --reload 2>/dev/null || true
 
 # ---------------------------------------------------------------- helpers, rules, PAM
 say "Removing login helper, system helper, polkit rules and PAM file"

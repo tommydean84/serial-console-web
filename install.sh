@@ -331,6 +331,14 @@ say "Starting services"
 mkdir -p /etc/modules-load.d
 install -m 0644 "$SRC/deploy/modules-load/webconsole.conf" /etc/modules-load.d/webconsole.conf
 modprobe -a usbserial cdc_acm 2>/dev/null || true
+# Keep /dev/ttyUSB* and /dev/ttyACM* in dialout even if another package's udev
+# rule moves them to plugdev (seen on Raspberry Pi OS); applies to plugged-in ports now.
+mkdir -p /etc/udev/rules.d
+install -m 0644 "$SRC/deploy/udev/99-webconsole-serial.rules" /etc/udev/rules.d/99-webconsole-serial.rules
+if command -v udevadm >/dev/null; then
+    udevadm control --reload 2>/dev/null || true
+    udevadm trigger --subsystem-match=tty --action=change 2>/dev/null || true
+fi
 install -m 0644 "$SRC/deploy/systemd/webconsole.service" /etc/systemd/system/webconsole.service
 systemctl daemon-reload
 systemctl enable --now webconsole-auth.socket

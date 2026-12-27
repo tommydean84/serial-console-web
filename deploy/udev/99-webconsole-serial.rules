@@ -1,0 +1,7 @@
+# webconsole: keep USB serial adapters in the dialout group.
+# Some packages ship udev rules that match FTDI/CP210x/CH340 vendor IDs without
+# limiting them to the USB device, which also moves /dev/ttyUSB* into another
+# group (often plugdev). The webconsole service is only in dialout, so it then
+# gets "Permission denied". This file runs last and puts the group back.
+# ACLs for the logged-in desktop user (uaccess) are not affected.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", GROUP="dialout", MODE="0660"
