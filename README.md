@@ -220,7 +220,7 @@ port's link is down (the setting is there, so plug in the cable) and for address
 reached through the gateway, since a routed BMC network is normal at some sites. Hover
 over an icon to see which port and subnet it means.
 
-**Files** on an SSH terminal opens a file browser beside it (like MobaXterm's SFTP
+**Files** on an SSH terminal opens a file browser on its left (like MobaXterm's SFTP
 panel). It goes through the terminal's own login, so there's no second password, and it
 works only while the terminal is logged in and you have control of it. Others watching
 read-only can't use it.

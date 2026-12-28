@@ -368,7 +368,7 @@
     window.addEventListener("beforeunload", function (e) {
       if (dirty()) { e.preventDefault(); e.returnValue = ""; }
     });
-    // drag the left edge to resize
+    // drag the right edge to resize
     var drag = null;
     $("sftp-resize").addEventListener("mousedown", function (e) {
       drag = { x: e.clientX, w: $("sftp").offsetWidth };
@@ -376,7 +376,7 @@
     });
     window.addEventListener("mousemove", function (e) {
       if (!drag) return;
-      var w = Math.max(260, Math.min(window.innerWidth - 300, drag.w + drag.x - e.clientX));
+      var w = Math.max(260, Math.min(window.innerWidth - 300, drag.w + e.clientX - drag.x));
       $("sftp").style.width = w + "px";
     });
     window.addEventListener("mouseup", function () {
