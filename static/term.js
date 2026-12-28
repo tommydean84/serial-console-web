@@ -42,6 +42,19 @@
   window.addEventListener("resize", refit);
   term.focus();
 
+  // The shell's current folder (OSC 7), for the file browser's "Follow".
+  if (term.parser && term.parser.registerOscHandler) {
+    term.parser.registerOscHandler(7, function (data) {
+      var m = /^file:\/\/[^\/]*(\/.*)$/.exec(data);
+      if (m && window.WCSftp) {
+        var path = m[1];
+        try { path = decodeURIComponent(path); } catch (e) {}
+        window.WCSftp.onCwd(path);
+      }
+      return true;
+    });
+  }
+
   document.title = portId + " · console";
   $("title").textContent = portId || "(no port)";
 
@@ -70,6 +83,12 @@
   function record(bytes) { transcript.record(bytes); }
   function saveLog() {
     T.download(T.cleanName($("logname").value, portId), transcript.text(opts.timestamps));
+  }
+  function restartLog() {
+    if (transcript.len && !confirm("Restart the log? Everything captured so far is dropped, and Save log will only include output from now on.")) return;
+    transcript.reset();
+    term.writeln("\r\n\x1b[2m--- log restarted " + new Date().toLocaleTimeString() + " ---\x1b[0m");
+    term.focus();
   }
 
   var script = null;
@@ -169,6 +188,7 @@
       if (session.kind === "ipmi") $("btn-break").title = "Send BREAK over SOL (ipmitool ~B)";
       if (session.kind === "telnet") $("btn-break").title = "Send a telnet BREAK";
     }
+    if (window.WCSftp) window.WCSftp.update();
   }
 
   // ---------------------------------------------------------------- websocket
@@ -312,6 +332,7 @@
   });
   $("btn-clear").addEventListener("click", function () { term.clear(); term.focus(); });
   $("btn-save").addEventListener("click", saveLog);
+  $("btn-restart-log").addEventListener("click", restartLog);
   $("logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveLog(); } });
   $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
   $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
@@ -354,6 +375,18 @@
     go();
     term.focus();
   });
+
+  if (window.WCSftp) {
+    window.WCSftp.init({
+      session: function () { return session; },
+      inControl: function () { return myRole === "control"; },
+      sendLine: function (text) {
+        sendBytes(enc.encode(text + (opts.enter === "crlf" ? "\r\n" : opts.enter === "lf" ? "\n" : "\r")));
+      },
+      refit: function () { setTimeout(refit, 20); },
+      focus: function () { term.focus(); }
+    });
+  }
 
   if (!portId) { flash("No port given.", true, "error"); return; }
   updateRole();

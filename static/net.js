@@ -1,4 +1,4 @@
-// Ethernet ports helper page.
+// Network Connections helper page.
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -97,7 +97,7 @@
   function render() {
     if (!data) return;
     if (!data.interfaces.length) {
-      $("ifaces").innerHTML = '<section class="panel"><p class="muted">No wired Ethernet ports found.</p></section>';
+      $("ifaces").innerHTML = '<section class="panel"><p class="muted">No network adapters found.</p></section>';
       return;
     }
     var pre = data.nmcli ? "" : '<section class="panel"><p class="error">NetworkManager (nmcli) isn\u2019t installed, so ports can only be viewed here, not changed. AlmaLinux has it by default; on Debian install network-manager and let it manage the spare ports.</p></section>';

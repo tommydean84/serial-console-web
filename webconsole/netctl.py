@@ -1,4 +1,4 @@
-"""Ethernet ports helper: set up a spare Ethernet port for reaching BMCs.
+"""Network Connections helper: set up a spare Ethernet port for reaching BMCs.
 
 Uses NetworkManager (nmcli) through a polkit rule that lets the service user
 manage connections, so the backend itself stays unprivileged. Each managed
@@ -231,6 +231,111 @@ async def _nm_profile(conname):
         k, _, v = line.partition(":")
         info[k] = v
     return info
+
+
+_resolved = {}  # name -> (time, address or None)
+
+
+async def _resolve(host):
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    hit = _resolved.get(host)
+    if hit and time.monotonic() - hit[0] < 60:
+        return hit[1]
+    addr = None
+    try:
+        infos = await asyncio.wait_for(asyncio.get_event_loop().getaddrinfo(
+            host, None, type=socket.SOCK_STREAM), 2)
+        if infos:
+            addr = ipaddress.ip_address(infos[0][4][0])
+    except (OSError, asyncio.TimeoutError, ValueError):
+        addr = None
+    _resolved[host] = (time.monotonic(), addr)
+    return addr
+
+
+def _link_up(name):
+    if _read("/sys/class/net/%s/carrier" % name) == "1":
+        return True
+    # virtual devices without a carrier file (bridges, VPNs)
+    return _read("/sys/class/net/%s/operstate" % name) in ("up", "unknown") and \
+        not os.path.exists("/sys/class/net/%s/device" % name)
+
+
+async def _port_networks():
+    """[(network, iface)] for every address on this box, plus the saved
+    static/DHCP-server address of physical ports that are unplugged (their
+    setting isn't active without a cable, but it's ready)."""
+    nets = []
+    have = set()
+    for entry in await _ip_json("addr", "show"):
+        name = entry.get("ifname")
+        if not name or name == "lo":
+            continue
+        for a in entry.get("addr_info", []):
+            if a.get("scope") == "host":
+                continue
+            try:
+                net = ipaddress.ip_interface("%s/%s" % (a["local"], a["prefixlen"])).network
+            except (KeyError, ValueError):
+                continue
+            if net.is_link_local:
+                continue
+            nets.append((net, name))
+            have.add(name)
+    if shutil.which("nmcli"):
+        for name in physical_ifaces():
+            if name in have or _link_up(name):
+                continue
+            for cand in profile_names(name):
+                prof = await _nm_profile(cand)
+                if not prof:
+                    continue
+                for item in (prof.get("ipv4.addresses") or "").split(","):
+                    try:
+                        nets.append((ipaddress.ip_interface(item.strip()).network, name))
+                    except ValueError:
+                        pass
+                break
+    return nets
+
+
+async def reach(hosts):
+    """Which port each host would be reached through.
+
+    state "direct": a port has an address (or a saved setting, if unplugged)
+                    on the host's subnet
+          "routed": no port on its subnet; it would go through a gateway
+          "none":   no route to it
+          "unknown": the name doesn't resolve
+    Also iface (the port) and link (cable plugged in / link up)."""
+    nets = await _port_networks()
+    out = {}
+    for host in set(h for h in hosts if h):
+        addr = await _resolve(host)
+        if addr is None:
+            out[host] = {"state": "unknown", "iface": None, "link": False}
+            continue
+        best = None
+        for net, name in nets:
+            if net.version == addr.version and addr in net and (best is None or net.prefixlen > best[0].prefixlen):
+                best = (net, name)
+        if best:
+            out[host] = {"state": "direct", "iface": best[1], "subnet": str(best[0]),
+                         "link": _link_up(best[1])}
+            continue
+        info = {"state": "none", "iface": None, "link": False}
+        for r in await _ip_json("route", "get", str(addr)):
+            dev = r.get("dev")
+            if not dev or "unreachable" in (r.get("type") or ""):
+                continue
+            info = {"state": "routed" if r.get("gateway") else "direct", "iface": dev,
+                    "gateway": r.get("gateway"), "link": _link_up(dev)}
+            break
+        out[host] = info
+    return out
 
 
 def leases(name):

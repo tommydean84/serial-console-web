@@ -22,6 +22,7 @@
   function Transcript() {
     this.lines = []; this.len = 0; this.partial = ""; this.partialTs = null;
     this.dec = new TextDecoder("utf-8");
+    this.started = null;  // set when the log is restarted
   }
   Transcript.prototype.record = function (bytes) {
     var now = new Date();
@@ -35,6 +36,11 @@
     }
     if (!this.partial) this.partialTs = null;
     while (this.len > MAX_TRANSCRIPT && this.lines.length) this.len -= this.lines.shift()[1].length + 1;
+  };
+  // Start the log over: Save log then only has what arrives from now on.
+  Transcript.prototype.reset = function () {
+    this.lines = []; this.len = 0; this.partial = ""; this.partialTs = null;
+    this.started = new Date();
   };
   Transcript.prototype.text = function (timestamps) {
     var lines = this.lines.slice();

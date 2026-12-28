@@ -11,13 +11,16 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * Baud 300 to 4M, any data bits / parity / stop bits, RTS-CTS or XON-XOFF flow control
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
-* **Save log**, **Clear screen** and a log file name box on every terminal
+* **Save log**, **Restart log**, **Clear screen** and a log file name box on every terminal
 * **Upload script:** send a text file of commands, one line at a time
 * **Multi-console view:** open several ports tiled in one tab and type into all of them
   at once, or send commands from a shared command box
 * One person controls a port at a time; others can **watch** or **ask for control**
-* **Network consoles:** IPMI Serial-over-LAN (with power control), SSH and telnet
-* **Ethernet ports page:** set up a spare port to reach a BMC on a direct cable
+* **Network consoles:** IPMI Serial-over-LAN (with power control), SSH and telnet, with
+  port and link status for each saved connection
+* **File browser for SSH consoles:** browse, upload, download and edit files over the
+  terminal's own login (SFTP), optionally following the shell's folder
+* **Network Connections page:** set up a spare port to reach a BMC on a direct cable
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
   shut down
 
@@ -41,7 +44,7 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **git** to fetch the code: `sudo apt install git` or `sudo dnf install git`.
 * **A normal user account** to log in to the web page with (root can't), in the `wheel`
   or `sudo` group for admin rights. See [Users](#users).
-* **NetworkManager**, only for the Ethernet ports page. It's standard on AlmaLinux,
+* **NetworkManager**, only for the Network Connections page. It's standard on AlmaLinux,
   Raspberry Pi OS and Debian desktop installs. On a minimal Debian install run
   `sudo apt install network-manager` first; ports listed in `/etc/network/interfaces`
   stay as they are and the others become available to the page. On Ubuntu Server, also
@@ -95,7 +98,7 @@ Other packages the installer pulled in (python3, ipmitool, telnet) are left inst
 
 | Group | Can do |
 |---|---|
-| `webconsole-users` | consoles, network consoles, Ethernet ports page |
+| `webconsole-users` | consoles, network consoles, Network Connections page |
 | `wheel` (AlmaLinux) or `sudo` (Debian) | all of that, plus the **System** page |
 
 Admins can add, delete and set passwords for console users under **Console users**
@@ -127,7 +130,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_LOGIN_GROUPS` | `webconsole-users wheel sudo` | Who may log in |
 | `WEBCONSOLE_ADMIN_GROUPS` | `wheel sudo` | Who gets the System page |
 | `WEBCONSOLE_SESSION_IDLE_HOURS` | `12` | Idle logout |
-| `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` | `yes` | Turn off network consoles, the Ethernet ports page or the System page |
+| `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` | `yes` | Turn off network consoles, the Network Connections page, the System page or the SSH file browser |
 
 **Friendly port names:** map a `by-id` name (a specific cable) or `by-path` name (a
 specific USB socket) to a label in `/etc/webconsole/aliases.json`. The names are shown
@@ -143,7 +146,10 @@ under each port on the page; no restart needed.
 
 * **Save log** downloads everything the tab received since it opened. Type a name in
   the "Log name (optional)" box first if you like; `.log` is added, and the name is
-  remembered per port. **Clear screen** only clears the screen, not the log.
+  remembered per port. **Restart log** drops what's been captured so far, so the next
+  **Save log** only has output from that point on (a dim "log restarted" line marks the
+  spot on screen). **Clear screen** only clears the screen, not the log. The box's own
+  session logs in `/var/log/webconsole` aren't affected by either.
 * **Upload script…** sends a text file one line at a time, with a pause between lines
   (Options, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
@@ -164,8 +170,10 @@ has a **Sync** box:
 * **Command box**: Enter sends a command to all Sync panes; several lines go out one at
   a time. **Upload script…** works the same way.
 
-Each pane has its own log name, **Save log** and **Clear**; the toolbar has **Save all
-logs** and **Clear all**. BREAK is always per pane.
+Each pane has its own log name, **Save log**, **Restart log** and **Clear**; the toolbar
+has **Save all logs**, **Restart all logs** and **Clear all**. BREAK is always per pane.
+The **×** on a pane closes just that console (releasing control of it) and the others
+take its space.
 
 ### Special keys
 
@@ -199,6 +207,38 @@ before 0.4.20 count as an admin's.
   switches (on AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1`).
 * **Telnet** for older gear.
 
+Each saved connection shows two status icons, checked every few seconds:
+
+| Icon | Green | Amber | Red / grey |
+|---|---|---|---|
+| Wrench (port setting) | A port on this box has an address on the connection's subnet (or a saved setting for an unplugged port) | No port on its subnet; it would go out through the default gateway | No port can reach it, or the name doesn't resolve |
+| Network (link) | That port has a link | The gateway's port has a link | Red: cable unplugged or device off. Grey: no port |
+
+The wrench opens the Network Connections page. **Console**, **Connect** and **Power**
+are turned off only when no port can reach the address at all. They stay on when the
+port's link is down (the setting is there, so plug in the cable) and for addresses
+reached through the gateway, since a routed BMC network is normal at some sites. Hover
+over an icon to see which port and subnet it means.
+
+**Files** on an SSH terminal opens a file browser beside it (like MobaXterm's SFTP
+panel). It goes through the terminal's own login, so there's no second password, and it
+works only while the terminal is logged in and you have control of it. Others watching
+read-only can't use it.
+
+* Double-click a folder to open it, or a file to edit it (text files up to 2 MB);
+  bigger and binary files download instead. Select a file for **Edit**, **Download**,
+  **Rename** (or move, with a full path), **Permissions** and **Delete**. Deleting a
+  folder deletes everything in it, after you confirm.
+* **Upload…**, or drag files onto the list. **New file** and **New folder**.
+* **Follow terminal folder** moves the browser to the shell's folder after each command.
+  The shell has to report its folder for this: the first time, it offers to send a
+  one-line setup to bash or zsh that lasts until you log out.
+* The editor saves with Ctrl+S and warns if the file changed on the server since you
+  opened it.
+* It needs SFTP on the device (standard on Linux; many switches and BMCs don't have it)
+  and a device that allows a second channel on one login. Turn it off with
+  `WEBCONSOLE_ENABLE_SFTP=no`.
+
 **Presets** fill in the form for common gear, mostly storage service ports. These are Dell
 PowerStore (Gen1/2 SOL, Gen3 SSH to iDRAC, service shell), Dell Unity (SOL, service
 shell), PowerVault ME4/ME5, HPE MSA, PowerProtect DD through iDRAC, IBM Power host
@@ -229,9 +269,9 @@ ssh -D 1080 you@consolebox
 google-chrome --user-data-dir=$HOME/.bmc-browser --proxy-server="socks5://localhost:1080"
 ```
 
-### Ethernet ports
+### Network Connections
 
-Lists the box's wired ports. For a spare port pick a mode and press **Apply**:
+Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi. For a spare port pick a mode and press **Apply**:
 
 | Mode | Use it when |
 |---|---|
@@ -292,7 +332,7 @@ while the service restarts. Installs older than 0.4.17 need one manual
 Flash Raspberry Pi OS Lite (64-bit) with Raspberry Pi Imager (set a user and turn on
 SSH), then install as above. That user can log in as an admin.
 
-* The Pi has one Ethernet port: for the Ethernet ports page use Wi-Fi as the uplink or
+* The Pi has one Ethernet port: for the Network Connections page use Wi-Fi as the uplink or
   add a USB Ethernet adapter.
 * After **Shut down**, a Pi 5 restarts from its power button; older Pis need a replug.
 * The GPIO UART is 3.3 V, not RS-232: RS-232 gear needs a MAX3232 board in between. To
@@ -313,6 +353,10 @@ any console server.
   console. Disable `WEBCONSOLE_LOG_DIR` if that matters.
 * SSH and IPMI connections are made from the box, so a login reaches whatever the box
   can reach.
+* The SSH file browser reuses a terminal's login through a private socket in
+  `/var/lib/webconsole/mux` with a random name per terminal, and only the person in
+  control of that terminal can use it. Uploads, downloads, saves, renames and deletes
+  are logged.
 
 ## Troubleshooting
 
@@ -330,7 +374,7 @@ any console server.
 | "not in a group allowed to log in" | `sudo usermod -aG webconsole-users <name>` |
 | Right password refused | Locked after failed tries: `faillock --user <name> --reset` |
 | System buttons refused | polkit rule missing; rerun `install.sh`, then `systemctl restart polkit` |
-| Ethernet ports page is read-only | NetworkManager isn't installed |
+| Network Connections page is read-only | NetworkManager isn't installed |
 | DHCP server mode fails to start | `journalctl -u NetworkManager -e`; a standalone dnsmasq service may hold port 53/67 (see dnsmasq above) |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.

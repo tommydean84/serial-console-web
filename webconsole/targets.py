@@ -233,7 +233,7 @@ def _legacy_opts():
     return opts
 
 
-def make_channel(t, state_dir):
+def make_channel(t, state_dir, sftp=False):
     kind = t["kind"]
     if kind == "ipmi":
         argv, extra = _ipmi_base(t)
@@ -257,8 +257,20 @@ def make_channel(t, state_dir):
                      "-o", "UserKnownHostsFile=%s" % os.path.join(state_dir, "known_hosts")]
         if t.get("legacy"):
             argv += _legacy_opts()
+        cpath = None
+        if sftp:
+            # The file browser reuses this login through a private master socket.
+            # A fresh random name per terminal, so nobody else's session can use it.
+            from .sftp import control_path
+            try:
+                cpath = control_path(state_dir, secrets.token_hex(8))
+                argv += ["-o", "ControlMaster=yes", "-o", "ControlPath=" + cpath]
+            except OSError:
+                cpath = None
         argv += ["-l", t["user"], "--", t["host"]]
-        return PtyChannel("ssh", argv, child_env(state_dir))
+        ch = PtyChannel("ssh", argv, child_env(state_dir))
+        ch.control_path = cpath
+        return ch
     if kind == "telnet":
         # Move the telnet client's escape key from Ctrl-] (which people type at
         # network gear, e.g. to leave a nested telnet) to Ctrl-^, which nobody does.

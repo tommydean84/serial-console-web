@@ -104,7 +104,7 @@ if svc_on ModemManager; then
     warn "ModemManager is running and may probe /dev/ttyACM* ports. If a port is 'in use by another program': systemctl disable --now ModemManager"
 fi
 if svc_on dnsmasq; then
-    warn "the standalone dnsmasq service is enabled. If it listens on all interfaces, the Ethernet ports page's DHCP server mode can't start; see 'dnsmasq' in the README"
+    warn "the standalone dnsmasq service is enabled. If it listens on all interfaces, the Network Connections page's DHCP server mode can't start; see 'dnsmasq' in the README"
 fi
 if systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' 2>/dev/null | grep -q .; then
     warn "a login prompt (serial-getty) is running on a USB serial port: $(systemctl list-units --plain --no-legend 'serial-getty@tty[UA]*' | awk '{print $1}' | xargs)"
@@ -130,7 +130,7 @@ if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
     apt-get install -y -q lighttpd python3 python3-venv openssl
-    # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the Ethernet ports page
+    # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the Network Connections page
     apt-get install -y -q ipmitool openssh-client iproute2
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
@@ -293,7 +293,7 @@ systemd-tmpfiles --create /etc/tmpfiles.d/webconsole-lighttpd.conf
 command -v restorecon >/dev/null && restorecon -R /var/log/lighttpd /var/cache/lighttpd 2>/dev/null || true
 lighttpd -tt -f /etc/lighttpd/lighttpd.conf
 
-# ---------------------------------------------------------------- Ethernet ports helper
+# ---------------------------------------------------------------- Network Connections helper
 # Let the unprivileged service user manage NetworkManager connections (used
 # only for the spare ports; the backend refuses to touch the default-route port).
 if command -v nmcli >/dev/null; then
@@ -307,7 +307,7 @@ if command -v nmcli >/dev/null; then
         install -m 0644 "$SRC/deploy/polkit/50-webconsole-networkmanager.pkla" /etc/polkit-1/localauthority/50-local.d/
     fi
 else
-    echo "NetworkManager not found: the Ethernet ports page will be read-only."
+    echo "NetworkManager not found: the Network Connections page will be read-only."
 fi
 
 # ---------------------------------------------------------------- SELinux (RHEL family)

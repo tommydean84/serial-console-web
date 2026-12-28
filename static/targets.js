@@ -30,6 +30,43 @@
     setTimeout(refresh, 1000);
   }
 
+  // ------------------------------------------------------------- port / link status
+  var ICON_WRENCH = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M14.7 2.2a6 6 0 0 0-6.1 7.7l-6 6a2.4 2.4 0 0 0 3.4 3.4l6-6a6 6 0 0 0 7.8-6.1l-3.3 3.3-3.1-.6-.6-3.1z"/></svg>';
+  var ICON_LINK = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3.5 5.5h17v11h-4v3h-9v-3h-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 9v3.5M11 9v3.5M13 9v3.5M16 9v3.5" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+  // Can this box reach the connection's address, and through which port?
+  function reachInfo(t) {
+    var r = t.reach;
+    if (!r) return null;
+    var port = r.iface ? "port " + r.iface : "";
+    var cfg, link;
+    if (r.state === "direct") {
+      cfg = { cls: "good", text: port + (r.subnet ? " is set up for " + r.subnet : " reaches " + t.host) +
+        (r.link ? "" : " (saved setting, waiting for a cable)") };
+      link = r.link ? { cls: "good", text: "Link up on " + r.iface } :
+        { cls: "bad", text: "No link on " + r.iface + ": cable unplugged or the device is off" };
+    } else if (r.state === "routed") {
+      cfg = { cls: "warn", text: "No port is set up on " + t.host + "'s subnet. It would go through the gateway " +
+        r.gateway + " on " + r.iface + ", which only works if your network routes to it." };
+      link = r.link ? { cls: "warn", text: "Link up on " + r.iface + " (via the gateway)" } :
+        { cls: "bad", text: "No link on " + r.iface };
+    } else {
+      cfg = { cls: "bad", text: r.state === "unknown" ? t.host + " doesn't resolve to an address" :
+        "No port can reach " + t.host + ". Set one up on its subnet on the Network Connections page." };
+      link = { cls: "off", text: "No port for this connection" };
+    }
+    return { usable: r.state === "direct" || r.state === "routed", cfg: cfg, link: link };
+  }
+  function reachIcons(info) {
+    if (!info) return "";
+    var net = WC().meta.net;
+    var tip = esc(info.cfg.text) + (net ? " Click to open Network Connections." : "");
+    var wrench = net ? '<a class="reach-icon ' + info.cfg.cls + '" href="net.html" title="' + tip + '">' + ICON_WRENCH + "</a>" :
+      '<span class="reach-icon ' + info.cfg.cls + '" title="' + tip + '">' + ICON_WRENCH + "</span>";
+    return '<span class="reach">' + wrench +
+      '<span class="reach-icon ' + info.link.cls + '" title="' + esc(info.link.text) + '">' + ICON_LINK + "</span></span>";
+  }
+
   // ------------------------------------------------------------- list
   function render() {
     var box = $("targets");
@@ -42,6 +79,8 @@
       var addr = (t.user ? t.user + "@" : "") + t.host + (t.port !== DEFAULT_PORT[t.kind] ? ":" + t.port : "");
       var sessions = t.sessions || [];
       var state, actions = "";
+      var ri = reachInfo(t);
+      var off = ri && !ri.usable ? ' disabled title="' + esc(ri.cfg.text) + '"' : "";
       var busy = sessions.filter(function (s) { return s.controller; })[0];
       if (t.kind === "ipmi" && busy) {
         state = '<span class="badge busy">In use</span> by <b>' + esc(busy.controller.user) + "</b> from " +
@@ -53,13 +92,14 @@
         state = '<span class="badge busy">' + sessions.length + " open</span> " + sessions.map(function (s) {
           return s.controller ? esc(s.controller.user) : "";
         }).filter(Boolean).join(", ");
-        actions += '<button data-act="open">' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
+        actions += '<button data-act="open"' + off + '>' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
       } else {
         state = "";
-        actions += '<button data-act="open">' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
+        actions += '<button data-act="open"' + off + '>' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
       }
       if (t.kind === "ipmi") {
-        actions += '<details class="power-menu"><summary class="btn secondary">Power</summary><div class="menu">' +
+        actions += off ? '<button class="secondary"' + off + '>Power</button>' :
+          '<details class="power-menu"><summary class="btn secondary">Power</summary><div class="menu">' +
           '<button data-act="power" data-arg="status" class="secondary">Status</button>' +
           '<button data-act="power" data-arg="on" class="secondary">Power on</button>' +
           '<button data-act="power" data-arg="soft" class="secondary">Soft off (ACPI)</button>' +
@@ -87,7 +127,7 @@
           (state ? '<div class="port-state">' + state + "</div>" : "") +
           (res ? '<div class="port-state ' + (res.ok ? "" : "error") + '"><code>' + esc(res.text) + "</code></div>" : "") +
         "</div>" +
-        '<div class="port-actions">' + actions + "</div>" +
+        '<div class="port-actions">' + reachIcons(ri) + actions + "</div>" +
       "</div>";
     }).join("");
   }

@@ -79,7 +79,7 @@ body.broadcasting .pane.sync { border-color: var(--red); }
 body.broadcasting .pane.sync.focused { box-shadow: 0 0 0 2px rgba(217, 83, 79, .4); }
 .pane.readonly .pane-term { opacity: .75; }
 .pane-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.pane-head button { font-size: 12px; padding: 2px 8px; }
+.pane-head button { font-size: 12px; padding: 2px 8px; white-space: nowrap; flex: none; }
 .pane-title { font-family: "DejaVu Sans Mono", Menlo, monospace; font-size: 13px; font-weight: 600; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pane-msg { font-size: 12px; padding: 4px 8px; background: #23303f; }
 .pane-msg.error { background: #3a1f22; color: #f3b5b3; }
@@ -147,3 +147,47 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 .update-notice { color: #f0b429; font-weight: 600; margin-right: 6px; }
 .ctl-request { padding: 8px 12px; font-size: 13px; background: #3a3214; border-bottom: 1px solid var(--line); color: #f5e3a3; }
 .ctl-request button { margin-left: 6px; }
+/* Saved connections: port setting (wrench) and link status */
+.reach { display: inline-flex; gap: 4px; align-items: center; margin-right: 4px; }
+.reach-icon { display: inline-flex; padding: 3px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); line-height: 0; }
+a.reach-icon:hover { background: #1c2330; }
+.reach-icon.good { color: #3fb950; border-color: #2a5a35; }
+.reach-icon.warn { color: #d29922; border-color: #5c4a1e; }
+.reach-icon.bad { color: #f85149; border-color: #6b2b2a; }
+.reach-icon.off { color: #6e7681; }
+/* File browser (SFTP) beside SSH terminals */
+#workarea { flex: 1; min-height: 0; display: flex; }
+#workarea #terminal { flex: 1; min-width: 0; }
+#btn-files.active { background: #23303f; }
+#sftp-resize { width: 5px; cursor: col-resize; background: var(--line); }
+#sftp-resize:hover { background: #3b4a5c; }
+#sftp { display: flex; flex-direction: column; min-width: 260px; background: var(--panel); font-size: 13px; }
+#sftp[hidden], #sftp-resize[hidden] { display: none; }
+.sftp-head, .sftp-bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.sftp-head button, .sftp-bar button { font-size: 12px; padding: 2px 8px; }
+.sftp-bar .tb-check { font-size: 12px; }
+#sftp-path { flex: 1; min-width: 0; font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 12px; padding: 3px 6px; }
+.sftp-status { padding: 0 8px; font-size: 12px; color: var(--muted); }
+.sftp-status:empty { display: none; }
+.sftp-status { padding: 4px 8px; }
+.sftp-status.error { color: #f3b5b3; background: #3a1f22; }
+.sftp-list { flex: 1; overflow: auto; min-height: 0; }
+.sftp-list.drop { outline: 2px dashed #4c8bf5; outline-offset: -4px; }
+.sftp-list table { width: 100%; border-collapse: collapse; }
+.sftp-list td { padding: 3px 6px; white-space: nowrap; cursor: default; user-select: none; }
+.sftp-list tr:hover td { background: #1f2733; }
+.sftp-list tr.sel td { background: #24364d; }
+.sftp-ico { width: 1.4em; }
+.sftp-name { overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 100%; }
+.sftp-size, .sftp-time { color: var(--muted); text-align: right; font-size: 12px; }
+.sftp-empty { padding: 8px 12px; }
+.sftp-progress { padding: 4px 8px; font-size: 12px; border-top: 1px solid var(--line); }
+.sftp-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 8px; border-top: 1px solid var(--line); }
+.sftp-selbar button { font-size: 12px; padding: 2px 8px; }
+.sftp-selname { flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#sftp-editor { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 50; display: flex; padding: 3vh 3vw; }
+#sftp-editor[hidden] { display: none; }
+.sftp-ed-box { flex: 1; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.sftp-ed-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+#sftp-ed-text { flex: 1; resize: none; border: 0; border-radius: 0; background: #0b0e14; color: #d8dee9; padding: 10px 12px;
+  font-family: "DejaVu Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; tab-size: 4; outline: none; }

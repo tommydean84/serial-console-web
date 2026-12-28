@@ -17,10 +17,11 @@ import re
 import secrets
 import shutil
 import time
+import urllib.parse
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, auth, netctl, system
+from . import __version__, auth, netctl, sftp, system
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
@@ -83,6 +84,7 @@ class Config(object):
         self.session_idle = float(os.environ.get("WEBCONSOLE_SESSION_IDLE_HOURS", "12")) * 3600
         self.proxy_admins = os.environ.get("WEBCONSOLE_PROXY_ADMINS", "").split()
         self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
+        self.enable_sftp = env_bool("WEBCONSOLE_ENABLE_SFTP", True)
 
     def aliases(self):
         try:
@@ -179,6 +181,7 @@ class Session(object):
         self.logfile = None
         self.closed = False
         self.pending = collections.OrderedDict()  # request id -> requesting Client
+        self.sftp = None  # file browser channel, opened on first use
 
     @property
     def controller(self):
@@ -269,6 +272,8 @@ class Session(object):
             "supports_lines": self.channel.supports_lines,
             "controller": ctl.info() if ctl else None,
             "viewers": [c.info() for c in self.clients if c.role == "view"],
+            "key": self.key,
+            "sftp": bool(getattr(self.channel, "control_path", None)),
         }
         if self.settings is not None:
             st["settings"] = self.settings.as_dict()
@@ -385,6 +390,14 @@ class Session(object):
         except Exception:
             pass
         await asyncio.get_event_loop().run_in_executor(None, self.channel.close)
+        if self.sftp:
+            await self.sftp.close()
+        cpath = getattr(self.channel, "control_path", None)
+        if cpath:
+            try:
+                os.unlink(cpath)  # left behind if ssh was killed
+            except OSError:
+                pass
         if self.logfile:
             self.logfile.close()
         log.info("closed %s%s", self.label, (": " + reason) if reason else "")
@@ -508,12 +521,36 @@ async def api_targets(request):
     if not hub.cfg.enable_targets:
         return web.json_response({"targets": []})
     out = []
-    for t in sorted(hub.targets.saved.values(), key=lambda x: (x.get("name") or "").lower()):
+    saved = sorted(hub.targets.saved.values(), key=lambda x: (x.get("name") or "").lower())
+    reach = await _reach(hub, [t["host"] for t in saved])
+    for t in saved:
         p = public(t)
         p["can_edit"] = may_change(t, (auth.session_of(request) or {}).get("admin"))
         p["sessions"] = [s.status() for s in hub.sessions_for_target(t["id"])]
+        p["reach"] = reach.get(t["host"])
         out.append(p)
     return web.json_response({"targets": out})
+
+
+_reach_cache = {"at": 0, "hosts": None, "data": {}, "lock": None}
+
+
+async def _reach(hub, hosts):
+    """Port / link status for saved connections; shared by every open start
+    page and refreshed at most every 5 seconds."""
+    c = _reach_cache
+    if c["lock"] is None:
+        c["lock"] = asyncio.Lock()
+    key = tuple(sorted(set(hosts)))
+    async with c["lock"]:
+        if c["hosts"] != key or time.monotonic() - c["at"] > 5:
+            try:
+                c["data"] = await netctl.reach(key)
+            except Exception as e:  # never break the list over this
+                log.warning("reach check: %s", e)
+                c["data"] = {}
+            c["hosts"], c["at"] = key, time.monotonic()
+        return c["data"]
 
 
 async def api_target_save(request):
@@ -592,7 +629,7 @@ async def api_target_ipmi(request):
 
 def _connected_clients(request):
     """Everyone who is using this box through the web page right now:
-    [(user, ip, is_me)]. Their ports are protected on the Ethernet ports page."""
+    [(user, ip, is_me)]. Their ports are protected on the Network Connections page."""
     hub = request.app["hub"]
     me_user, me_ip = client_identity(request, hub.cfg)
     out = [(me_user, me_ip, True)]
@@ -793,7 +830,7 @@ async def ws_handler(request):
         name = t.get("name") or t["host"]
 
         def factory():
-            return Session(hub, key, name, make_channel(t, cfg.state_dir), target=t)
+            return Session(hub, key, name, make_channel(t, cfg.state_dir, sftp=cfg.enable_sftp), target=t)
         desc = "%s %s" % (t["kind"], t["host"])
     else:
         port_id = q.get("port", "")
@@ -925,6 +962,197 @@ async def handle_command(session, client, cmd):
         await reply(type="error", message=str(e))
 
 
+# ---------------------------------------------------------------- file browser (SFTP)
+def _sftp_session(request):
+    """The SSH session in the URL, if the person asking has control of it in
+    some browser tab: only whoever is typing in the terminal may browse its files."""
+    hub = request.app["hub"]
+    s = hub.sessions.get(request.match_info["key"])
+    if not hub.cfg.enable_sftp or s is None or s.closed or not getattr(s.channel, "control_path", None):
+        raise web.HTTPNotFound(text=json.dumps({"error": "That SSH session isn't open any more."}),
+                               content_type="application/json")
+    user, ip = client_identity(request, hub.cfg)
+    token = request.cookies.get(auth.COOKIE)
+    ctl = s.controller
+    if not ctl or ctl.user != user or (ctl.token and token and ctl.token != token):
+        raise web.HTTPForbidden(text=json.dumps({"error": "Take control of the terminal to use its file browser."}),
+                                content_type="application/json")
+    if s.sftp is None:
+        s.sftp = sftp.Client(sftp.mux_argv(s.target, s.channel.control_path), s.channel.env)
+    return s, user, ip
+
+
+def _sftp_path(value):
+    p = str(value or "")
+    if not p or "\0" in p:
+        raise sftp.SFTPError("no path given")
+    return p
+
+
+async def api_sftp_list(request):
+    s, _, _ = _sftp_session(request)
+    try:
+        path, entries = await sftp.list_entries(s.sftp, request.query.get("path") or ".")
+    except sftp.SFTPError as e:
+        return _json_error(str(e))
+    return web.json_response({"path": path, "entries": entries})
+
+
+async def api_sftp_read(request):
+    """A text file for the editor."""
+    s, _, _ = _sftp_session(request)
+    try:
+        path = _sftp_path(request.query.get("path"))
+        async with s.sftp as c:
+            a = await c.stat(path)
+            if not (a.get("perm", 0) & 0o170000 == 0o100000):
+                raise sftp.SFTPError("Only regular files can be edited")
+            if a.get("size", 0) > sftp.MAX_EDIT:
+                raise sftp.SFTPError("This file is too big to edit here (over 2 MB). Download it instead.")
+            data = b"".join([chunk async for chunk in c.read_chunks(path, limit=sftp.MAX_EDIT)])
+    except sftp.SFTPError as e:
+        return _json_error(str(e))
+    if sftp.looks_binary(data):
+        return _json_error("This looks like a binary file, so it can't be edited here. Download it instead.")
+    return web.json_response({"path": path, "text": data.decode("utf-8", "replace"), "size": len(data),
+                              "mode": a.get("perm", 0) & 0o7777, "mtime": a.get("mtime")})
+
+
+async def api_sftp_write(request):
+    s, user, ip = _sftp_session(request)
+    data = await _body(request)
+    try:
+        path = _sftp_path(data.get("path"))
+        text = data.get("text")
+        if not isinstance(text, str):
+            raise sftp.SFTPError("nothing to save")
+        raw = text.encode("utf-8")
+
+        async def one():
+            yield raw
+        async with s.sftp as c:
+            mode = None
+            try:
+                a = await c.stat(path)
+                if data.get("mtime") and a.get("mtime") and int(data["mtime"]) != a["mtime"] and not data.get("force"):
+                    return web.json_response({"conflict": True, "error": "The file changed on the server since you opened it."}, status=409)
+                mode = a.get("perm", 0) & 0o7777
+            except sftp.SFTPError as e:
+                if e.code != sftp.NO_SUCH_FILE:
+                    raise
+            await c.write_stream(path, one(), mode)
+            a = await c.stat(path)
+    except sftp.SFTPError as e:
+        return _json_error(str(e))
+    log.info("%s@%s saved %s on %s (%d bytes)", user, ip, path, s.label, len(raw))
+    return web.json_response({"ok": True, "size": len(raw), "mtime": a.get("mtime")})
+
+
+async def api_sftp_download(request):
+    s, user, ip = _sftp_session(request)
+    resp = web.StreamResponse()
+    try:
+        path = _sftp_path(request.query.get("path"))
+        name = path.rstrip("/").rsplit("/", 1)[-1] or "download"
+        async with s.sftp as c:
+            a = await c.stat(path)
+            if not (a.get("perm", 0) & 0o170000 == 0o100000):
+                raise sftp.SFTPError("Only files can be downloaded")
+            chunks = c.read_chunks(path)
+            first = await chunks.__anext__() if a.get("size") else b""
+            resp.content_type = "application/octet-stream"
+            safe = re.sub(r'[^A-Za-z0-9._ -]', "_", name)
+            resp.headers["Content-Disposition"] = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+                safe, urllib.parse.quote(name))
+            if a.get("size") is not None:
+                resp.content_length = a["size"]
+            await resp.prepare(request)
+            log.info("%s@%s downloaded %s from %s", user, ip, path, s.label)
+            if first:
+                await resp.write(first)
+                async for chunk in chunks:
+                    await resp.write(chunk)
+        await resp.write_eof()
+        return resp
+    except StopAsyncIteration:
+        return _json_error("empty read")
+    except sftp.SFTPError as e:
+        if resp.prepared:
+            raise
+        return _json_error(str(e))
+
+
+async def api_sftp_upload(request):
+    s, user, ip = _sftp_session(request)
+    try:
+        folder = _sftp_path(request.query.get("dir"))
+        name = str(request.query.get("name") or "")
+        if not name or "/" in name or name in (".", ".."):
+            raise sftp.SFTPError("bad file name")
+        path = folder.rstrip("/") + "/" + name
+        async with s.sftp as c:
+            if request.query.get("overwrite") != "1":
+                try:
+                    await c.stat(path, follow=False)
+                    return web.json_response({"exists": True, "error": name + " already exists"}, status=409)
+                except sftp.SFTPError as e:
+                    if e.code != sftp.NO_SUCH_FILE:
+                        raise
+
+            async def body():
+                async for chunk in request.content.iter_chunked(256 * 1024):
+                    yield chunk
+            n = await c.write_stream(path, body())
+    except sftp.SFTPError as e:
+        return _json_error(str(e))
+    log.info("%s@%s uploaded %s to %s (%d bytes)", user, ip, path, s.label, n)
+    return web.json_response({"ok": True, "size": n})
+
+
+async def api_sftp_op(request):
+    s, user, ip = _sftp_session(request)
+    data = await _body(request)
+    op = data.get("op")
+    try:
+        path = _sftp_path(data.get("path"))
+        async with s.sftp as c:
+            if op == "mkdir":
+                await c.mkdir(path)
+            elif op == "touch":
+                try:
+                    await c.stat(path, follow=False)
+                    raise sftp.SFTPError("%s already exists" % path)
+                except sftp.SFTPError as e:
+                    if e.code != sftp.NO_SUCH_FILE:
+                        raise
+
+                async def empty():
+                    if False:
+                        yield b""
+                await c.write_stream(path, empty())
+            elif op == "rename":
+                await c.rename(path, _sftp_path(data.get("to")))
+            elif op == "chmod":
+                mode = int(str(data.get("mode")), 8)
+                if not 0 <= mode <= 0o7777:
+                    raise ValueError
+                await c.chmod(path, mode)
+            elif op == "delete":
+                a = await c.stat(path, follow=False)
+                if a.get("perm", 0) & 0o170000 == 0o040000:
+                    await c.remove_tree(path)
+                else:
+                    await c.remove(path)
+            else:
+                return _json_error("unknown operation")
+    except ValueError:
+        return _json_error("permissions must be octal, like 644")
+    except sftp.SFTPError as e:
+        return _json_error(str(e))
+    log.info("%s@%s sftp %s %s%s on %s", user, ip, op, path, (" -> " + str(data.get("to"))) if op == "rename" else "", s.label)
+    return web.json_response({"ok": True})
+
+
 @web.middleware
 async def no_cache(request, handler):
     resp = await handler(request)
@@ -936,6 +1164,7 @@ async def no_cache(request, handler):
 def make_app(cfg=None):
     cfg = cfg or Config()
     sessions = auth.Sessions(cfg.session_idle)
+    sftp.clean_stale(cfg.state_dir)  # master sockets from before a restart
 
     def identity(request):
         return client_identity(request, cfg)
@@ -960,6 +1189,12 @@ def make_app(cfg=None):
     r.add_get("/api/net", api_net)
     r.add_post("/api/net/{iface}", api_net_set)
     r.add_post("/api/net/{iface}/scan", api_net_scan)
+    r.add_get("/api/sftp/{key}/list", api_sftp_list)
+    r.add_get("/api/sftp/{key}/read", api_sftp_read)
+    r.add_get("/api/sftp/{key}/download", api_sftp_download)
+    r.add_post("/api/sftp/{key}/write", api_sftp_write)
+    r.add_post("/api/sftp/{key}/upload", api_sftp_upload)
+    r.add_post("/api/sftp/{key}/op", api_sftp_op)
     r.add_get("/ws", ws_handler)
     if cfg.static_dir and os.path.isdir(cfg.static_dir):
         async def index(request):

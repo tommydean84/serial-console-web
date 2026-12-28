@@ -30,6 +30,10 @@
     <label class="tb-check" title="RTS line"><input type="checkbox" id="rts" checked> RTS</label>
   </span>
 
+  <span class="tb-group" id="files-group" hidden>
+    <button id="btn-files" class="secondary">Files</button>
+  </span>
+
   <span class="tb-group" id="power-group" hidden>
     <details id="power-menu" class="power-menu">
       <summary class="btn secondary">Power</summary>
@@ -51,8 +55,9 @@
 
   <span class="tb-group" id="log-group">
     <input id="logname" class="logname">
-    <button id="btn-save" class="secondary" title="Download everything received since this tab opened">Save log</button>
-    <button id="btn-clear" class="secondary" title="Clear the screen (the saved log keeps everything)">Clear screen</button>
+    <button id="btn-save" class="secondary" title="Download everything received since this tab opened or the log was restarted">Save log</button>
+    <button id="btn-restart-log" class="secondary" title="Start the log over: Save log will only include output from now on">Restart log</button>
+    <button id="btn-clear" class="secondary" title="Clear the screen (the log isn't affected)">Clear screen</button>
   </span>
 
   <span class="tb-group" id="script-group">
@@ -103,12 +108,55 @@
   </span>
 </div>
 <div id="notice" hidden></div>
-<div id="terminal"></div>
+<div id="workarea">
+  <div id="terminal"></div>
+  <div id="sftp-resize" hidden title="Drag to resize"></div>
+  <aside id="sftp" hidden>
+    <div class="sftp-head">
+      <b>Files</b>
+      <span class="tb-spacer"></span>
+      <button id="sftp-close" class="secondary" title="Close the file browser">&times;</button>
+    </div>
+    <div class="sftp-bar">
+      <button id="sftp-up" class="secondary" title="Up one folder">&uarr;</button>
+      <button id="sftp-home" class="secondary" title="Home folder">&#x2302;</button>
+      <button id="sftp-refresh" class="secondary" title="Refresh">&#x21bb;</button>
+      <input id="sftp-path" spellcheck="false" title="Type a folder and press Enter">
+    </div>
+    <div class="sftp-bar">
+      <label class="tb-check" title="Show the folder the terminal is in after each command"><input type="checkbox" id="sftp-follow"> Follow terminal folder</label>
+      <label class="tb-check"><input type="checkbox" id="sftp-hidden"> Hidden files</label>
+    </div>
+    <div class="sftp-bar">
+      <button id="sftp-upload" class="secondary" title="Upload files to this folder (or drag them onto the list)">Upload&hellip;</button>
+      <input type="file" id="sftp-file" multiple hidden>
+      <button id="sftp-newfile" class="secondary">New file</button>
+      <button id="sftp-newdir" class="secondary">New folder</button>
+    </div>
+    <div id="sftp-status" class="sftp-status"></div>
+    <div id="sftp-list" class="sftp-list"></div>
+    <div id="sftp-progress" class="sftp-progress" hidden></div>
+    <div id="sftp-selbar" class="sftp-selbar" hidden></div>
+  </aside>
+</div>
+<div id="sftp-editor" hidden>
+  <div class="sftp-ed-box">
+    <div class="sftp-ed-head">
+      <code id="sftp-ed-path"></code>
+      <span id="sftp-ed-state" class="muted"></span>
+      <span class="tb-spacer"></span>
+      <button id="sftp-ed-save" title="Ctrl+S">Save</button>
+      <button id="sftp-ed-close" class="secondary" title="Esc">Close</button>
+    </div>
+    <textarea id="sftp-ed-text" spellcheck="false" wrap="off"></textarea>
+  </div>
+</div>
 
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
 <script src="common.js"></script>
 <script src="termtools.js"></script>
+<script src="sftp.js"></script>
 <script src="term.js"></script>
 </body>
 </html>

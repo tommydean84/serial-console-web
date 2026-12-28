@@ -41,12 +41,14 @@
         '<span class="badge pane-conn"></span>' +
         '<span class="tb-spacer"></span>' +
         '<input class="logname pane-logname">' +
-        '<button class="secondary pane-save" title="Download everything this pane received">Save log</button>' +
+        '<button class="secondary pane-save" title="Download everything this pane received since it opened or its log was restarted">Save log</button>' +
+        '<button class="secondary pane-restart-log" title="Start this pane\'s log over: Save log will only include output from now on">Restart log</button>' +
         '<button class="secondary pane-clear" title="Clear this pane\'s screen">Clear</button>' +
         '<button class="danger pane-break" title="Send BREAK (500 ms)">BREAK</button>' +
         '<button class="secondary pane-control"></button>' +
         '<button class="secondary pane-reconnect" hidden>Reconnect</button>' +
         '<button class="secondary pane-max" title="Maximize / restore">&#x26F6;</button>' +
+        '<button class="secondary pane-close" title="Close this console (the others stay open)">&times;</button>' +
       '</div>' +
       '<div class="pane-msg" hidden></div>' +
       '<div class="pane-term"></div>';
@@ -64,7 +66,8 @@
     this.term.loadAddon(this.fit);
     this.term.open(this.q(".pane-term"));
     if (window.ResizeObserver) {
-      new ResizeObserver(function () { self.refit(); }).observe(this.q(".pane-term"));
+      this.resizeObs = new ResizeObserver(function () { self.refit(); });
+      this.resizeObs.observe(this.q(".pane-term"));
     }
 
     this.term.onData(function (data) {
@@ -90,6 +93,11 @@
     this.q(".pane-reconnect").addEventListener("click", function () { self.retries = 0; self.connect(self.mode); });
     this.q(".pane-save").addEventListener("click", function () { self.saveLog(); });
     this.q(".pane-logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); self.saveLog(); } });
+    this.q(".pane-restart-log").addEventListener("click", function () {
+      if (self.transcript.len && !confirm("Restart the log for " + self.portId + "? Everything captured so far in this pane is dropped.")) return;
+      self.restartLog();
+    });
+    this.q(".pane-close").addEventListener("click", function () { self.close(); });
     this.q(".pane-clear").addEventListener("click", function () { self.term.clear(); self.term.focus(); });
     this.q(".pane-max").addEventListener("click", function () {
       var on = !el.classList.contains("maximized");
@@ -115,6 +123,35 @@
   Pane.prototype.saveLog = function () {
     var id = this.session ? this.session.port : this.portId;
     T.download(T.cleanName(this.q(".pane-logname").value, id), this.transcript.text(opts.timestamps));
+  };
+  Pane.prototype.restartLog = function () {
+    this.transcript.reset();
+    this.term.writeln("\r\n\x1b[2m--- log restarted " + new Date().toLocaleTimeString() + " ---\x1b[0m");
+  };
+  // Close this console only: the WebSocket closes (control is released for the
+  // next person) and the other panes take the space.
+  Pane.prototype.close = function () {
+    var ws = this.ws;
+    this.ws = null;
+    this.closedByServer = true;
+    if (ws) { try { ws.close(); } catch (e) {} }
+    if (this.resizeObs) this.resizeObs.disconnect();
+    try { this.term.dispose(); } catch (e) {}
+    if (this.el.classList.contains("maximized")) $("grid").classList.remove("has-max");
+    this.el.remove();
+    var i = panes.indexOf(this);
+    if (i >= 0) panes.splice(i, 1);
+    var ids = panes.map(function (p) { return p.portId; });
+    var p = new URLSearchParams(location.search);
+    if (ids.length) p.set("ports", ids.join(",")); else p.delete("ports");
+    history.replaceState(null, "", location.pathname + "?" + p.toString());
+    setTitle();
+    if (!panes.length) {
+      $("grid").innerHTML = '<p class="muted" style="padding:20px">All consoles in this tab are closed. Back to the <a href="./">port list</a>.</p>';
+    }
+    applyLayout();
+    updateCounts();
+    if (panes.length) panes[0].term.focus();
   };
   Pane.prototype.synced = function () { return this.q(".pane-sync input").checked; };
   Pane.prototype.setSync = function (on) {
@@ -378,6 +415,11 @@
   $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
   $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
   $("btn-stop").addEventListener("click", function () { if (run) run.stop(); });
+  $("restart-all").addEventListener("click", function () {
+    if (panes.some(function (p) { return p.transcript.len; }) &&
+        !confirm("Restart the log in every pane? Everything captured so far is dropped.")) return;
+    panes.forEach(function (p) { p.restartLog(); });
+  });
   $("clear-all").addEventListener("click", function () { panes.forEach(function (p) { p.term.clear(); }); });
   $("save-all").addEventListener("click", function () {
     panes.forEach(function (p, i) { setTimeout(function () { p.saveLog(); }, i * 300); });
@@ -395,9 +437,13 @@
     $("grid").innerHTML = '<p class="error" style="padding:20px">No ports given. Pick ports on the <a href="./">port list</a>.</p>';
     return;
   }
-  $("title").textContent = portIds.length + " consoles";
-  document.title = portIds.length + " consoles";
+  function setTitle() {
+    var t = panes.length === 1 ? (panes[0].session ? panes[0].session.port : panes[0].portId) : panes.length + " consoles";
+    $("title").textContent = t;
+    document.title = t;
+  }
   portIds.forEach(function (id) { panes.push(new Pane(id)); });
+  setTitle();
   applyLayout();
   panes.forEach(function (p) { p.connect(params.get("mode") || "control"); });
   updateCounts();
