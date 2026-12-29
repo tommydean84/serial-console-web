@@ -170,7 +170,7 @@
     var ctl = myRole === "control";
     r.textContent = myRole ? (ctl ? "control" : "read-only") : "";
     r.className = "badge " + (ctl ? "free" : "busy");
-    ["btn-break", "btn-altbreak", "dtr", "rts", "break-ms", "btn-script"].forEach(function (id) { $(id).disabled = !ctl; });
+    ["btn-break", "btn-altbreak", "dtr", "rts", "break-ms", "btn-script", "xfer-send", "xfer-recv", "xfer-upload"].forEach(function (id) { $(id).disabled = !ctl; });
     if (!ctl && script) script.stop();
     var b = $("btn-control");
     b.hidden = !myRole;
@@ -185,6 +185,7 @@
       $("btn-altbreak").hidden = !serial;
       if (!session.supports_lines) $("lines-group").hidden = true;
       $("power-group").hidden = session.kind !== "ipmi";
+      $("xfer-group").hidden = !session.xfer_ok;
       if (session.kind === "ipmi") $("btn-break").title = "Send BREAK over SOL (ipmitool ~B)";
       if (session.kind === "telnet") $("btn-break").title = "Send a telnet BREAK";
     }
@@ -237,6 +238,9 @@
 
   function handle(msg) {
     switch (msg.type) {
+      case "xfer":
+        showXfer(msg.xfer);
+        break;
       case "status":
         retries = 0;
         var firstStatus = myRole === null;
@@ -375,6 +379,96 @@
     go();
     term.focus();
   });
+
+  // ---------------------------------------------------------------- XMODEM / YMODEM / ZMODEM
+  var PROTO_LABEL = { xmodem: "XMODEM", xmodem1k: "XMODEM-1K", ymodem: "YMODEM", zmodem: "ZMODEM" };
+  function fmtSize(n) {
+    if (n == null) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function loadShareFiles(select) {
+    return fetch("api/share", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) {
+      var sel = $("xfer-file"), keep = select || sel.value;
+      sel.innerHTML = (d.files || []).map(function (f) {
+        return '<option value="' + f.name.replace(/"/g, "&quot;") + '">' + f.name.replace(/</g, "&lt;") + " (" + fmtSize(f.size) + ")</option>";
+      }).join("") || '<option value="">(no files yet)</option>';
+      if (keep) sel.value = keep;
+      $("xfer-proto").value = opts.xferProto || "xmodem";
+    });
+  }
+  $("xfer-menu").addEventListener("toggle", function () { if (this.open) loadShareFiles(); });
+  $("xfer-proto").addEventListener("change", function () { opts.xferProto = this.value; saveOpts(); });
+  $("xfer-send").addEventListener("click", function () {
+    var name = $("xfer-file").value;
+    if (!name) { flash("Upload a file first.", false, "error"); return; }
+    $("xfer-menu").open = false;
+    sendJSON({ type: "xfer_start", proto: $("xfer-proto").value, dir: "send", name: name });
+  });
+  $("xfer-recv").addEventListener("click", function () {
+    var proto = $("xfer-proto").value, name = "";
+    if (proto.indexOf("xmodem") === 0) {
+      name = prompt("XMODEM doesn't carry a file name. Save the received file in the file share as:", "received-" + new Date().toISOString().slice(0, 10) + ".bin");
+      if (!name) return;
+    }
+    $("xfer-menu").open = false;
+    sendJSON({ type: "xfer_start", proto: proto, dir: "receive", name: name });
+    flash("Waiting for the device to send. Start the send on the device now.", false);
+  });
+  $("xfer-upload").addEventListener("click", function () { $("xfer-upload-file").value = ""; $("xfer-upload-file").click(); });
+  $("xfer-upload-file").addEventListener("change", function () {
+    var f = this.files[0];
+    if (!f) return;
+    var go = function (overwrite) {
+      var xhr = new XMLHttpRequest();
+      var q = new URLSearchParams({ name: f.name });
+      if (overwrite) q.set("overwrite", "1");
+      xhr.open("POST", "api/share/upload?" + q.toString());
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = function (ev) {
+        if (ev.lengthComputable) $("xfer-send").textContent = "Uploading " + Math.floor(ev.loaded * 100 / ev.total) + "%";
+      };
+      xhr.onload = function () {
+        $("xfer-send").textContent = "Send to device";
+        var d = {};
+        try { d = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status === 409 && d.exists) { if (confirm(f.name + " is already in the file share. Replace it?")) go(true); else loadShareFiles(f.name); return; }
+        if (xhr.status >= 400) { flash(d.error || "Upload failed", false, "error"); return; }
+        loadShareFiles(d.name);
+      };
+      xhr.send(f);
+    };
+    go(false);
+  });
+  function showXfer(x) {
+    var bar = $("xfer-bar");
+    var what = (x.dir === "send" ? "Sending " : "Receiving ") + (x.name || "") + " by " + (PROTO_LABEL[x.proto] || x.proto);
+    if (x.state === "running") {
+      var pct = x.size ? Math.min(100, Math.floor(x.bytes * 100 / x.size)) : null;
+      var secs = Math.max(1, Date.now() / 1000 - x.started);
+      bar.innerHTML = "";
+      var t = document.createElement("span");
+      t.textContent = what + ": " + fmtSize(x.bytes) + (x.size ? " of " + fmtSize(x.size) + " (" + pct + "%)" : "") +
+        (x.bytes ? ", " + fmtSize(x.bytes / secs) + "/s" : ", waiting for the device") + ". The terminal is paused until it's done.";
+      bar.appendChild(t);
+      if (pct !== null) {
+        var p = document.createElement("progress");
+        p.max = 100; p.value = pct;
+        bar.appendChild(p);
+      }
+      var c = document.createElement("button");
+      c.className = "danger"; c.textContent = "Cancel";
+      c.onclick = function () { sendJSON({ type: "xfer_cancel" }); };
+      bar.appendChild(c);
+      bar.hidden = false;
+    } else {
+      bar.hidden = true;
+      var ok = x.state === "done";
+      flash(what + (ok ? ": done, " + fmtSize(x.bytes) + "." : ": " + x.state + (x.error ? " (" + x.error + ")" : "") + "."), !ok, ok ? "" : "error");
+      term.writeln("\r\n\x1b[2m--- " + what + ": " + x.state + " ---\x1b[0m");
+    }
+  }
 
   if (window.WCSftp) {
     window.WCSftp.init({

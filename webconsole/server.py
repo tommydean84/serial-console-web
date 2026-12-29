@@ -16,12 +16,13 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import time
 import urllib.parse
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, auth, netctl, sftp, system
+from . import __version__, auth, netctl, sftp, share, system
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
@@ -85,6 +86,9 @@ class Config(object):
         self.proxy_admins = os.environ.get("WEBCONSOLE_PROXY_ADMINS", "").split()
         self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
         self.enable_sftp = env_bool("WEBCONSOLE_ENABLE_SFTP", True)
+        self.enable_share = env_bool("WEBCONSOLE_ENABLE_SHARE", True)
+        self.share_dir = os.environ.get("WEBCONSOLE_SHARE_DIR", "") or os.path.join(self.state_dir, "share")
+        self.tftp_port = int(os.environ.get("WEBCONSOLE_TFTP_PORT", "69"))
 
     def aliases(self):
         try:
@@ -182,6 +186,7 @@ class Session(object):
         self.closed = False
         self.pending = collections.OrderedDict()  # request id -> requesting Client
         self.sftp = None  # file browser channel, opened on first use
+        self.xfer = None  # XMODEM/YMODEM/ZMODEM transfer in progress
 
     @property
     def controller(self):
@@ -228,6 +233,15 @@ class Session(object):
             asyncio.get_event_loop().remove_reader(self.channel.fd)
             asyncio.ensure_future(self.close(self.channel.exit_reason()))
             return
+        if self.xfer is not None:
+            # the line belongs to the transfer program until it's done
+            proc = self.xfer["proc"]
+            if proc.returncode is None:
+                try:
+                    proc.stdin.write(data)
+                except (BrokenPipeError, ConnectionResetError, RuntimeError):
+                    pass
+            return
         self.scrollback.append(data)
         self.scrollback_len += len(data)
         while self.scrollback_len > self.cfg.scrollback and len(self.scrollback) > 1:
@@ -255,6 +269,152 @@ class Session(object):
         async with self.write_lock:
             await loop.run_in_executor(None, self.channel.write, data)
 
+    # ------------------------------------------------------------ file transfer
+    XFER_PROTOCOLS = {
+        # protocol: (send argv, receive argv); receive runs in the share folder
+        "xmodem": (["sx", "-vv"], ["rx", "-vv", "-c"]),
+        "xmodem1k": (["sx", "-vv", "-k"], ["rx", "-vv", "-c"]),
+        "ymodem": (["sb", "-vv"], ["rb", "-vv", "-E"]),
+        "zmodem": (["sz", "-vv", "-b"], ["rz", "-vv", "-b", "-E"]),
+    }
+
+    async def start_transfer(self, client, proto, direction, name):
+        sh = self.hub.share
+        if self.kind != "serial":
+            raise ValueError("File transfer is for serial ports")
+        if sh is None:
+            raise ValueError("The file share is turned off on this server")
+        if self.xfer is not None:
+            raise ValueError("A transfer is already running")
+        if proto not in self.XFER_PROTOCOLS:
+            raise ValueError("Unknown protocol")
+        send_argv, recv_argv = self.XFER_PROTOCOLS[proto]
+        size = None
+        if direction == "send":
+            path = sh.path(name)
+            if not os.path.isfile(path):
+                raise ValueError("%s isn't in the file share" % name)
+            size = os.path.getsize(path)
+            argv = send_argv + [path]
+        else:
+            if proto.startswith("xmodem"):
+                # XMODEM carries no file name, so we pick it
+                name = share.safe_name(name or "xmodem-%s.bin" % time.strftime("%Y%m%d-%H%M%S"))
+                if os.path.exists(os.path.join(sh.dir, name)):
+                    raise ValueError("%s already exists in the file share" % name)
+                argv = recv_argv + [name]
+            else:
+                name = ""  # YMODEM/ZMODEM: the sender names the file
+                argv = list(recv_argv)
+        if not shutil.which(argv[0]):
+            raise ValueError("%s isn't installed (package lrzsz). Run install.sh again." % argv[0])
+        proc = await asyncio.create_subprocess_exec(
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, cwd=sh.dir, start_new_session=True)
+        info = {"proto": proto, "dir": direction, "name": name or "", "size": size, "bytes": 0,
+                "user": client.user, "state": "running", "started": time.time()}
+        self.xfer = {"proc": proc, "info": info, "before": set(os.listdir(sh.dir))}
+        log.info("%s started %s %s of %s on %s", client.user, proto, direction, name or "(sender names it)", self.label)
+        await self.broadcast_xfer()
+        asyncio.ensure_future(self._xfer_pump(proc))
+        asyncio.ensure_future(self._xfer_progress(proc, info))
+        asyncio.ensure_future(self._xfer_wait(proc, info, client.user))
+
+    async def _xfer_pump(self, proc):
+        """Program output goes out on the serial line."""
+        while True:
+            data = await proc.stdout.read(4096)
+            if not data:
+                return
+            try:
+                await self.write(data)
+            except (SerialError, ChannelError, OSError):
+                return
+
+    async def _xfer_progress(self, proc, info):
+        last = 0
+        buf = b""
+        while True:
+            chunk = await proc.stderr.read(512)
+            if not chunk:
+                return
+            buf = (buf + chunk)[-2000:]
+            text = buf.decode("latin-1")
+            for line in re.split(r"[\r\n]+", text):
+                m = re.search(r"(?:sectors/kbytes sent|Blocks received):\s*(\d+)", line)
+                if m:
+                    info["bytes"] = int(m.group(1)) * 128
+                m = re.search(r"Bytes (?:Sent|received):\s*(\d+)(?:/\s*(\d+))?", line)
+                if m:
+                    info["bytes"] = int(m.group(1))
+                    if m.group(2):
+                        info["size"] = int(m.group(2))
+                m = re.search(r"(?:Receiving|Sending):?\s+(\S+)", line)
+                if m and not info["name"]:
+                    info["name"] = os.path.basename(m.group(1))
+            info["last_message"] = [l for l in re.split(r"[\r\n]+", text) if l.strip()][-1:]
+            if time.monotonic() - last > 0.7:
+                last = time.monotonic()
+                await self.broadcast_xfer()
+
+    async def _xfer_wait(self, proc, info, user):
+        rc = await proc.wait()
+        await asyncio.sleep(0.2)
+        if info["state"] == "running":
+            info["state"] = "done" if rc == 0 else "failed"
+        info["ended"] = time.time()
+        msg = (info.get("last_message") or [""])[0].strip()
+        if info["state"] == "failed" and msg:
+            info["error"] = msg
+        if info["dir"] == "receive" and self.hub.share:
+            # a sender can name files anything: give new ones names the share accepts
+            names = []
+            for n in sorted(set(os.listdir(self.hub.share.dir)) - self.xfer["before"]):
+                safe = re.sub(r"[^A-Za-z0-9._+@-]", "_", n).lstrip("._-") or "received"
+                if safe != n:
+                    while os.path.exists(os.path.join(self.hub.share.dir, safe)):
+                        safe = "_" + safe if not safe[0].isalnum() else safe + "_"
+                    try:
+                        os.rename(os.path.join(self.hub.share.dir, n), os.path.join(self.hub.share.dir, safe))
+                    except OSError:
+                        safe = n
+                names.append(safe)
+            if names:
+                info["name"] = ", ".join(names)
+        log.info("%s %s %s of %s on %s: %s (%d bytes)", user, info["proto"], info["dir"], info["name"],
+                 self.label, info["state"], info["bytes"])
+        self.xfer = None
+        if self.hub.share:
+            self.hub.share.note({"name": info["name"], "client": self.label,
+                                 "dir": "%s (%s)" % ("sent to device" if info["dir"] == "send" else "received from device",
+                                                     info["proto"]),
+                                 "bytes": info["bytes"], "size": info["size"], "started": info["started"],
+                                 "state": info["state"]})
+        await self.broadcast_xfer(info)
+
+    async def cancel_transfer(self, client):
+        x = self.xfer
+        if not x:
+            return
+        x["info"]["state"] = "cancelled"
+        try:
+            os.killpg(x["proc"].pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            await self.write(b"\x18" * 8 + b"\x08" * 8)  # CAN CAN ...: tells the device to give up
+        except (SerialError, ChannelError, OSError):
+            pass
+        log.info("%s cancelled the transfer on %s", client.user, self.label)
+
+    async def broadcast_xfer(self, info=None):
+        info = info or (self.xfer or {}).get("info")
+        if not info:
+            return
+        payload = json.dumps({"type": "xfer", "xfer": {k: v for k, v in info.items() if k != "last_message"}})
+        for c in list(self.clients):
+            await self._safe_send(c, payload)
+
     async def send_break(self, ms):
         loop = asyncio.get_event_loop()
         async with self.write_lock:
@@ -273,6 +433,7 @@ class Session(object):
             "controller": ctl.info() if ctl else None,
             "viewers": [c.info() for c in self.clients if c.role == "view"],
             "key": self.key,
+            "xfer_ok": self.kind == "serial" and self.hub.share is not None,
             "sftp": bool(getattr(self.channel, "control_path", None)),
         }
         if self.settings is not None:
@@ -390,6 +551,11 @@ class Session(object):
         except Exception:
             pass
         await asyncio.get_event_loop().run_in_executor(None, self.channel.close)
+        if self.xfer:
+            try:
+                os.killpg(self.xfer["proc"].pid, signal.SIGTERM)
+            except OSError:
+                pass
         if self.sftp:
             await self.sftp.close()
         cpath = getattr(self.channel, "control_path", None)
@@ -416,6 +582,12 @@ class Hub(object):
         self.cfg = cfg
         self.sessions = {}  # key -> Session (serial: real device path)
         self.targets = TargetStore(os.path.join(cfg.state_dir, "targets.json"))
+        self.share = None
+        if cfg.enable_share:
+            try:
+                self.share = share.Share(cfg.share_dir, os.path.join(cfg.state_dir, "share.json"))
+            except OSError as e:
+                log.warning("file share disabled: %s", e)
         self._lock = None
 
     @property
@@ -463,6 +635,7 @@ async def api_meta(request):
         "admin": bool(sess.get("admin")),
         "auth_mode": cfg.auth_mode,
         "system": cfg.enable_system and bool(sess.get("admin")),
+        "share": cfg.enable_share,
         "hostname": os.uname().nodename,
         "baud_rates": [b for b in BAUD_RATES if b in BAUD_CONST],
         "data_bits": sorted(DATA_BITS), "parities": list(PARITIES),
@@ -891,7 +1064,9 @@ async def ws_handler(request):
     try:
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
-                if client.role == "control" and not session.closed:
+                if session.xfer is not None:
+                    await ws.send_str(json.dumps({"type": "error", "message": "A file transfer is running. Wait for it or press Cancel."}))
+                elif client.role == "control" and not session.closed:
                     try:
                         await session.write(msg.data)
                     except (SerialError, ChannelError, OSError) as e:
@@ -930,6 +1105,18 @@ async def handle_command(session, client, cmd):
             if session.pending:
                 await session.control_freed()
         return
+    if t in ("xfer_start", "xfer_cancel"):
+        if client.role != "control":
+            return await reply(type="error", message="Take control first.")
+        try:
+            if t == "xfer_start":
+                await session.start_transfer(client, str(cmd.get("proto")), "receive" if cmd.get("dir") == "receive" else "send",
+                                             str(cmd.get("name") or ""))
+            else:
+                await session.cancel_transfer(client)
+        except (ValueError, share.ShareError, OSError) as e:
+            await reply(type="error", message=str(e))
+        return
     if client.role != "control":
         if t in ("resize", "get_lines"):
             return
@@ -960,6 +1147,120 @@ async def handle_command(session, client, cmd):
         await reply(type="error", message=str(e))
     except (SerialError, ChannelError, OSError) as e:
         await reply(type="error", message=str(e))
+
+
+# ---------------------------------------------------------------- file share (TFTP / HTTP / XMODEM)
+def _share(request):
+    sh = request.app["hub"].share
+    if sh is None:
+        raise web.HTTPNotFound(text=json.dumps({"error": "The file share is turned off on this server."}),
+                               content_type="application/json")
+    return sh
+
+
+async def _box_addresses():
+    out = []
+    for e in await netctl._ip_json("addr", "show"):
+        if e.get("ifname") in (None, "lo"):
+            continue
+        for a in e.get("addr_info", []):
+            if a.get("family") == "inet":
+                out.append({"iface": e["ifname"], "ip": a["local"]})
+    return out
+
+
+async def api_share(request):
+    sh = _share(request)
+    return web.json_response({
+        "files": sh.list(), "free": sh.free(), "serving": sh.serving(),
+        "until": sh.state.get("until") or 0, "allow_write": bool(sh.state.get("allow_write")),
+        "tftp_running": sh.tftp is not None, "tftp_error": sh.tftp_error,
+        "tftp_port": request.app["hub"].cfg.tftp_port,
+        "transfers": sh.transfers[:15], "addresses": await _box_addresses(), "now": time.time()})
+
+
+async def api_share_settings(request):
+    sh = _share(request)
+    data = await _body(request)
+    user, ip = client_identity(request, request.app["hub"].cfg)
+    if "serving" in data:
+        on = bool(data["serving"])
+        hours = float(data.get("hours") or 0)
+        sh.state["serving"] = on
+        sh.state["until"] = time.time() + hours * 3600 if on and hours > 0 else 0
+    if "allow_write" in data:
+        sh.state["allow_write"] = bool(data["allow_write"])
+    sh.save_state()
+    await sh.apply(port=request.app["hub"].cfg.tftp_port)
+    log.warning("%s@%s set file serving %s, device uploads %s", user, ip,
+                "on" if sh.serving() else "off", "on" if sh.state.get("allow_write") else "off")
+    return await api_share(request)
+
+
+async def api_share_upload(request):
+    sh = _share(request)
+    user, ip = client_identity(request, request.app["hub"].cfg)
+    try:
+        name = share.safe_name(request.query.get("name"))
+    except share.ShareError as e:
+        return _json_error(str(e))
+    path = os.path.join(sh.dir, name)
+    if os.path.exists(path) and request.query.get("overwrite") != "1":
+        return web.json_response({"exists": True, "error": name + " already exists"}, status=409)
+    part = path + ".part"
+    n = 0
+    try:
+        with open(part, "wb") as f:
+            async for chunk in request.content.iter_chunked(256 * 1024):
+                f.write(chunk)
+                n += len(chunk)
+        os.replace(part, path)
+    except (OSError, asyncio.CancelledError) as e:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        if isinstance(e, asyncio.CancelledError):
+            raise
+        return _json_error("Couldn't save %s: %s" % (name, e.strerror or e))
+    log.info("%s@%s put %s in the file share (%d bytes)", user, ip, name, n)
+    return web.json_response({"ok": True, "name": name, "size": n})
+
+
+async def api_share_file(request):
+    sh = _share(request)
+    try:
+        path = sh.path(request.match_info["name"])
+    except share.ShareError as e:
+        return _json_error(str(e))
+    if not os.path.isfile(path):
+        return _json_error("No such file", 404)
+    if request.method == "DELETE":
+        user, ip = client_identity(request, request.app["hub"].cfg)
+        os.unlink(path)
+        log.info("%s@%s deleted %s from the file share", user, ip, os.path.basename(path))
+        return web.json_response({"ok": True})
+    return web.FileResponse(path, headers={
+        "Content-Disposition": 'attachment; filename="%s"' % os.path.basename(path)})
+
+
+async def device_download(request):
+    """http://<box>/dl/<name>: plain HTTP for devices, only while serving is on."""
+    sh = request.app["hub"].share
+    if sh is None or not sh.serving():
+        return web.Response(status=404, text="File serving is turned off on the console server.\n")
+    try:
+        path = sh.path(request.match_info["name"])
+    except share.ShareError:
+        return web.Response(status=404, text="Not found\n")
+    if not os.path.isfile(path):
+        return web.Response(status=404, text="Not found\n")
+    user, ip = client_identity(request, request.app["hub"].cfg)
+    info = {"name": os.path.basename(path), "client": ip, "dir": "download (HTTP)",
+            "bytes": os.path.getsize(path), "size": os.path.getsize(path), "started": time.time(), "state": "sent"}
+    sh.note(info)
+    log.info("http %s download %s", ip, info["name"])
+    return web.FileResponse(path)
 
 
 # ---------------------------------------------------------------- file browser (SFTP)
@@ -1195,6 +1496,12 @@ def make_app(cfg=None):
     r.add_post("/api/sftp/{key}/write", api_sftp_write)
     r.add_post("/api/sftp/{key}/upload", api_sftp_upload)
     r.add_post("/api/sftp/{key}/op", api_sftp_op)
+    r.add_get("/api/share", api_share)
+    r.add_post("/api/share/settings", api_share_settings)
+    r.add_post("/api/share/upload", api_share_upload)
+    r.add_get("/api/share/files/{name}", api_share_file)
+    r.add_delete("/api/share/files/{name}", api_share_file)
+    r.add_get("/dl/{name}", device_download)
     r.add_get("/ws", ws_handler)
     if cfg.static_dir and os.path.isdir(cfg.static_dir):
         async def index(request):
@@ -1204,6 +1511,10 @@ def make_app(cfg=None):
 
     async def on_startup(app):
         app["kicker"] = asyncio.ensure_future(auth.kick_idle_sockets_task(app["hub"], sessions)())
+        sh = app["hub"].share
+        if sh:
+            await sh.apply(port=cfg.tftp_port)
+            app["share_watch"] = asyncio.ensure_future(sh.watch())
     app.on_startup.append(on_startup)
 
     async def on_shutdown(app):

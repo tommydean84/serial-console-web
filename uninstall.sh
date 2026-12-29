@@ -69,6 +69,16 @@ if have systemctl; then
     systemctl reset-failed 'webconsole*' 2>/dev/null
 fi
 
+# ---------------------------------------------------------------- TFTP firewall rule
+if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1 &&
+   firewall-cmd -q --permanent --query-port=69/udp 2>/dev/null; then
+    firewall-cmd -q --permanent --remove-port=69/udp
+    firewall-cmd -q --reload
+fi
+if have ufw && ufw show added 2>/dev/null | grep -q "^ufw allow 69/udp comment 'webconsole'\$"; then
+    ufw delete allow 69/udp >/dev/null
+fi
+
 # ---------------------------------------------------------------- spare Ethernet ports
 if have nmcli; then
     nmcli -t -f NAME connection show 2>/dev/null | grep '^webconsole-' | while read -r c; do

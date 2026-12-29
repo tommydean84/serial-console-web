@@ -30,6 +30,32 @@
     <label class="tb-check" title="RTS line"><input type="checkbox" id="rts" checked> RTS</label>
   </span>
 
+  <span class="tb-group" id="xfer-group" hidden>
+    <details id="xfer-menu" class="power-menu">
+      <summary class="btn secondary" title="Send or receive a file over this serial line (XMODEM, YMODEM, ZMODEM)">Transfer</summary>
+      <div class="menu xfer-menu">
+        <label>Protocol
+          <select id="xfer-proto">
+            <option value="xmodem">XMODEM (128-byte blocks, CRC)</option>
+            <option value="xmodem1k">XMODEM-1K</option>
+            <option value="ymodem">YMODEM</option>
+            <option value="zmodem">ZMODEM</option>
+          </select>
+        </label>
+        <label>File from the file share
+          <select id="xfer-file"></select>
+        </label>
+        <button id="xfer-send">Send to device</button>
+        <button id="xfer-upload" class="secondary">Upload a file from this computer&hellip;</button>
+        <input type="file" id="xfer-upload-file" hidden>
+        <p class="hint">Start the receive on the device first, e.g. <code>copy xmodem: flash:</code>, then press Send.</p>
+        <hr>
+        <button id="xfer-recv" class="secondary">Receive from device</button>
+        <p class="hint">Received files go to the <a href="share.html" target="_blank">file share</a>.</p>
+      </div>
+    </details>
+  </span>
+
   <span class="tb-group" id="files-group" hidden>
     <button id="btn-files" class="secondary">Files</button>
   </span>
@@ -107,6 +133,7 @@
     </details>
   </span>
 </div>
+<div id="xfer-bar" hidden></div>
 <div id="notice" hidden></div>
 <div id="workarea">
   <aside id="sftp" hidden>

@@ -191,3 +191,16 @@ a.reach-icon:hover { background: #1c2330; }
 .sftp-ed-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 #sftp-ed-text { flex: 1; resize: none; border: 0; border-radius: 0; background: #0b0e14; color: #d8dee9; padding: 10px 12px;
   font-family: "DejaVu Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; tab-size: 4; outline: none; }
+/* Serial file transfer */
+#xfer-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-size: 13px; background: #1f2f22; border-bottom: 1px solid var(--line); }
+#xfer-bar[hidden] { display: none; }
+#xfer-bar progress { flex: 0 1 200px; }
+#xfer-bar button { font-size: 12px; padding: 2px 10px; }
+.xfer-menu { width: 340px; }
+.xfer-menu label { display: flex; flex-direction: column; gap: 3px; }
+.xfer-menu .hint { margin: 2px 0; font-size: 12px; }
+.share-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.share-drop.drop { outline: 2px dashed #4c8bf5; outline-offset: 4px; }
+.xfer-menu { left: 0; right: auto; }
+.share-controls .tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+#free { margin: 0 12px 0 auto; }

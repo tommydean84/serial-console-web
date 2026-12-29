@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File share · Console Server</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="index">
+<header>
+  <h1><a href="./" class="home">Console Server</a> <span class="muted">/ File share</span></h1>
+  <nav class="who"><span id="who"></span> <a href="#" data-logout>Log out</a></nav>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Serve files to devices</h2>
+    <p class="hint" style="margin-top:0">
+      Firmware and config files for devices. Upload them here, then a device can fetch them by TFTP or HTTP while
+      serving is on, or a serial terminal can send them with XMODEM, YMODEM or ZMODEM (<b>Transfer</b> on the terminal).
+    </p>
+    <div id="serve-state"></div>
+    <div class="form-row share-controls">
+      <span id="serve-buttons"></span>
+      <label class="tb-check" title="Devices can upload new files, e.g. copy running-config tftp: (files that exist already can't be overwritten)">
+        <input type="checkbox" id="allow-write"> Let devices upload files (TFTP)</label>
+    </div>
+    <div id="serve-how" class="hint"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Files</h2>
+      <span class="tb-spacer"></span>
+      <span id="free" class="muted"></span>
+      <button id="upload">Upload files&hellip;</button>
+      <input type="file" id="upload-file" multiple hidden>
+    </div>
+    <div id="upload-progress" class="hint" hidden></div>
+    <div id="files" class="share-drop"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>Recent transfers</h2>
+    <div id="transfers"><p class="muted">None yet.</p></div>
+  </section>
+</main>
+<footer id="footer" class="muted"></footer>
+
+<script src="common.js"></script>
+<script src="share.js"></script>
+</body>
+</html>

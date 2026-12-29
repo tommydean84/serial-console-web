@@ -132,6 +132,8 @@ if command -v apt-get >/dev/null; then
     apt-get install -y -q lighttpd python3 python3-venv openssl
     # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the Network Connections page
     apt-get install -y -q ipmitool openssh-client iproute2
+    # XMODEM/YMODEM/ZMODEM for sending firmware over serial lines
+    apt-get install -y -q lrzsz || true
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
     if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
@@ -152,6 +154,7 @@ elif command -v dnf >/dev/null; then
     # EL packages use an underscore; lighttpd-filesystem owns /var/log/lighttpd
     dnf install -y lighttpd-mod_openssl lighttpd-filesystem
     dnf install -y ipmitool openssh-clients telnet iproute
+    dnf install -y lrzsz || true
     # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
     # does not enable the standalone dnsmasq service.
     if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi
@@ -333,6 +336,9 @@ FW_DONE=
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     say "Opening HTTP/HTTPS in firewalld"
     firewall-cmd -q --permanent --add-service=http --add-service=https
+    # TFTP for the file share. Only answered while serving is turned on in the
+    # page; replies come from port 69 itself, so no conntrack helper is needed.
+    firewall-cmd -q --permanent --add-port=69/udp
     firewall-cmd -q --reload
     FW_DONE=firewalld
 fi
@@ -341,15 +347,16 @@ if command -v ufw >/dev/null; then
     say "Allowing HTTP/HTTPS in UFW"
     ufw allow 80/tcp comment webconsole >/dev/null
     ufw allow 443/tcp comment webconsole >/dev/null
+    ufw allow 69/udp comment webconsole >/dev/null
     ufw status 2>/dev/null | grep -q '^Status: active' && FW_DONE=ufw
 fi
 FW_NOTE=
 if [ -z "$FW_DONE" ] && command -v nft >/dev/null &&
    nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop|hook input .*policy reject'; then
-    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 may be blocked. Add 'tcp dport { 80, 443 } accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
+    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (and UDP 69 for the file share's TFTP) may be blocked. Add 'tcp dport { 80, 443 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
 elif [ -z "$FW_DONE" ] && command -v iptables >/dev/null &&
    iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT (DROP|REJECT)'; then
-    FW_NOTE="iptables drops incoming traffic, so ports 80/443 may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT (and save it the way your system saves rules)"
+    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (and UDP 69 for TFTP) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
 fi
 [ -n "$FW_NOTE" ] && echo "  warning: $FW_NOTE"
 

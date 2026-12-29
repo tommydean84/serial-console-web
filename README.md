@@ -21,6 +21,8 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **File browser for SSH consoles:** browse, upload, download and edit files over the
   terminal's own login (SFTP), optionally following the shell's folder
 * **Network Connections page:** set up a spare port to reach a BMC on a direct cable
+* **File share for firmware and configs:** a built-in TFTP server and plain-HTTP
+  downloads for devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
   shut down
 
@@ -130,7 +132,9 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_LOGIN_GROUPS` | `webconsole-users wheel sudo` | Who may log in |
 | `WEBCONSOLE_ADMIN_GROUPS` | `wheel sudo` | Who gets the System page |
 | `WEBCONSOLE_SESSION_IDLE_HOURS` | `12` | Idle logout |
-| `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` | `yes` | Turn off network consoles, the Network Connections page, the System page or the SSH file browser |
+| `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` / `_SHARE` | `yes` | Turn off network consoles, the Network Connections page, the System page, the SSH file browser or the file share |
+| `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
+| `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
 
 **Friendly port names:** map a `by-id` name (a specific cable) or `by-path` name (a
 specific USB socket) to a label in `/etc/webconsole/aliases.json`. The names are shown
@@ -307,6 +311,40 @@ NetworkManager's copy can't start; set `bind-interfaces` with an `interface=` li
 `/etc/dnsmasq.conf`, or disable the service. If you install NetworkManager after
 webconsole, run `install.sh` again so it adds dnsmasq.
 
+### File share (firmware, configs, switch recovery)
+
+The **File share** page (header link) keeps firmware images and config files on the box.
+Upload them from your laptop with **Upload files…** or by dragging them onto the list.
+File names keep letters, digits and `. _ - + @`; anything else becomes `_`.
+
+**Serving to devices.** Press **Turn on for** 1 hour, 4 hours, 1 day or until turned off.
+While it's on:
+
+* **TFTP** answers on UDP 69: `copy tftp://<box>/<file> flash:`. Large files work (block
+  number rollover, `blksize` and `tsize` are supported).
+* **HTTP** serves `http://<box>/dl/<file>` without a login or HTTPS, for devices that
+  can't handle a self-signed certificate: `copy http://<box>/dl/<file> flash:`.
+* Tick **Let devices upload files** to accept TFTP uploads such as
+  `copy running-config tftp://<box>/sw1.cfg`. Uploads only create new files; a name
+  that exists already is refused.
+
+The page lists the box's addresses (use the one on the device's network), has buttons
+that copy each file's TFTP and HTTP address, and shows recent transfers with progress.
+Serving is off by default and turns itself off when its time is up.
+
+**Over the serial line.** On a serial terminal, **Transfer** sends a file from the share
+to the device, or receives one into the share, with XMODEM (128-byte, CRC), XMODEM-1K,
+YMODEM or ZMODEM (via `lrzsz`). Start the receive on the device first (Cisco ROMMON:
+`xmodem -c -s 115200 flash:image.bin`; IOS: `copy xmodem: flash:`), then press **Send to
+device**. The terminal is paused while a transfer runs and shows progress, with
+**Cancel**. You can upload a file from your laptop right from the menu. YMODEM and
+ZMODEM carry the file name; for XMODEM you name the received file. XMODEM pads the
+last block, so a file received with XMODEM can be up to 1 KB longer than the original.
+
+At 9600 baud XMODEM moves about 1 KB a second (a 16 MB IOS image takes hours), so raise
+the device's console speed first if it can (ROMMON `xmodem -s 115200`, then set the
+terminal to match), or use TFTP when the device has a working network port.
+
 ### System page
 
 Admins can **Check for updates**, **Install updates**, **Update & reboot**, **Update &
@@ -353,6 +391,10 @@ any console server.
   console. Disable `WEBCONSOLE_LOG_DIR` if that matters.
 * SSH and IPMI connections are made from the box, so a login reaches whatever the box
   can reach.
+* While file serving is on, anyone who can reach the box can download the share's files
+  by TFTP or HTTP (and upload new ones by TFTP if that's ticked), with no login. Keep
+  secrets out of the share and turn serving off when you're done. The service gets
+  `CAP_NET_BIND_SERVICE` only to listen on UDP 69.
 * The SSH file browser reuses a terminal's login through a private socket in
   `/var/lib/webconsole/mux` with a random name per terminal, and only the person in
   control of that terminal can use it. Uploads, downloads, saves, renames and deletes
@@ -375,6 +417,8 @@ any console server.
 | Right password refused | Locked after failed tries: `faillock --user <name> --reset` |
 | System buttons refused | polkit rule missing; rerun `install.sh`, then `systemctl restart polkit` |
 | Network Connections page is read-only | NetworkManager isn't installed |
+| Device gets a TFTP timeout | Serving is off on the File share page, the device uses an address on another network, or a firewall blocks UDP 69 (install.sh opens it in firewalld and UFW) |
+| Transfer says `sx` isn't installed | Run `install.sh` again (it adds `lrzsz`) |
 | DHCP server mode fails to start | `journalctl -u NetworkManager -e`; a standalone dnsmasq service may hold port 53/67 (see dnsmasq above) |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.
