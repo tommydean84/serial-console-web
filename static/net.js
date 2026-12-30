@@ -11,6 +11,9 @@
   var nmcli = true;
   var editing = {};  // iface -> true while its settings form is open
   var profEdit = null; // uuid being edited in Saved connections, or "new"
+  var noUndo = false;  // "Moving the box": the next change that would cut this page off stays
+  var wifiSeen = {};   // iface -> [{ssid, signal, security}]
+  var SEC_LABEL = { "none": "Open (no password)", "wpa-psk": "WPA/WPA2 Personal", "sae": "WPA3 Personal", "wpa-eap": "WPA/WPA2 Enterprise" };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -43,7 +46,7 @@
     return (data && data.profiles || []).filter(function (p) { return p.active && p.device.split(",").indexOf(name) >= 0; })[0] || null;
   }
   function profSummary(p) {
-    var s = MODE_LABEL[p.mode] || p.mode;
+    var s = (p.type === "wifi" ? "Wi-Fi \u201c" + p.ssid + "\u201d (" + (SEC_LABEL[p.security] || p.security) + ") \u00b7 " : "") + (MODE_LABEL[p.mode] || p.mode);
     if (p.addresses && (p.mode === "static" || p.mode === "dhcp-server")) s += " " + p.addresses;
     if (p.gateway) s += " via " + p.gateway;
     if (p.dns) s += ", DNS " + p.dns;
@@ -55,10 +58,27 @@
     var modes = opts.modes || ["dhcp-client", "static", "dhcp-server", "off"];
     var h = "";
     if (opts.profile) {
-      h += '<label>Name <input name="name" size="22" value="' + esc(p.name || "") + '" required></label>' +
+      var type = p.type || "ethernet";
+      h += (p.uuid ? '<input type="hidden" name="type" value="' + esc(type) + '">' :
+          '<label>Type <select name="type"><option value="ethernet"' + (type === "ethernet" ? " selected" : "") + '>Ethernet</option><option value="wifi"' + (type === "wifi" ? " selected" : "") + ">Wi-Fi</option></select></label>") +
+        '<label>Name <input name="name" size="22" value="' + esc(p.name || "") + '" required></label>' +
         '<label>Port <select name="iface"><option value="">Any port</option>' + (data.interfaces || []).map(function (i) {
-          return '<option value="' + esc(i.name) + '"' + (p.iface === i.name ? " selected" : "") + ">" + esc(i.name) + "</option>";
-        }).join("") + "</select></label>";
+          return '<option value="' + esc(i.name) + '" data-wireless="' + (i.wireless ? 1 : 0) + '"' + (p.iface === i.name ? " selected" : "") + ">" + esc(i.name) + "</option>";
+        }).join("") + "</select></label>" +
+        '<span class="f-wifi" style="display:contents">' +
+        '<label>Network (SSID) <input name="ssid" size="20" list="wifi-ssids" value="' + esc(p.ssid || "") + '" autocomplete="off"></label>' +
+        '<datalist id="wifi-ssids"></datalist>' +
+        '<button type="button" class="secondary" data-act="wifi-scan" title="List the Wi-Fi networks a wireless port can see">Find networks</button>' +
+        '<label class="tb-check" title="The network doesn\u2019t broadcast its name"><input type="checkbox" name="hidden"' + (p.hidden ? " checked" : "") + "> Hidden</label>" +
+        '<label>Security <select name="security">' + ["wpa-psk", "sae", "wpa-eap", "none"].map(function (k) {
+          return '<option value="' + k + '"' + ((p.security || "wpa-psk") === k ? " selected" : "") + ">" + SEC_LABEL[k] + "</option>";
+        }).join("") + "</select></label>" +
+        '<label class="f-eap">Method <select name="eap">' + [["peap", "PEAP"], ["ttls", "TTLS"]].map(function (o) {
+          return '<option value="' + o[0] + '"' + ((p.eap || "peap") === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+        }).join("") + "</select></label>" +
+        '<label class="f-eap">User name <input name="identity" size="16" value="' + esc(p.identity || "") + '" autocomplete="off"></label>' +
+        '<label class="f-pw">Password <input name="password" type="password" size="16" autocomplete="new-password" placeholder="' + (p.has_password ? "saved; blank keeps it" : "") + '"></label>' +
+        "</span>";
     }
     h += '<label>Mode <select name="mode">' + modes.map(function (m) {
       return '<option value="' + m + '"' + (m === p.mode ? " selected" : "") + ">" + MODE_LABEL[m] + "</option>";
@@ -83,25 +103,55 @@
     if (f.iface) b.iface = f.iface.value;
     if (f.autoconnect) b.autoconnect = f.autoconnect.checked;
     if (f.ipv6) b.ipv6 = f.ipv6.value;
+    var t = f.elements.namedItem("type");
+    if (t) b.type = t.value;
+    if (b.type === "wifi") {
+      b.ssid = f.ssid.value; b.hidden = f.hidden.checked; b.security = f.security.value;
+      b.eap = f.eap.value; b.identity = f.identity.value.trim(); b.password = f.password.value;
+    }
     return b;
   }
   function syncFields(f) {
     var m = f.mode.value;
-    var show = function (cls, on) { var el = f.querySelector(cls); if (el) el.hidden = !on; };
+    var show = function (cls, on) { Array.prototype.forEach.call(f.querySelectorAll(cls), function (el) { el.hidden = !on; }); };
+    var t = f.elements.namedItem("type");
+    var wifi = t && t.value === "wifi";
+    var wf = f.querySelector(".f-wifi");
+    if (wf) wf.style.display = wifi ? "contents" : "none";
+    if (wifi) {
+      show(".f-eap", f.security.value === "wpa-eap");
+      show(".f-pw", f.security.value !== "none");
+      var ds = f.querySelector('option[value="dhcp-server"]');
+      if (ds) { ds.hidden = true; if (m === "dhcp-server") { f.mode.value = m = "dhcp-client"; } }
+    } else {
+      var d2 = f.querySelector('option[value="dhcp-server"]');
+      if (d2) d2.hidden = false;
+    }
+    if (f.iface) Array.prototype.forEach.call(f.iface.options, function (o) {
+      if (o.value) o.hidden = t ? (o.getAttribute("data-wireless") === "1") !== !!wifi : false;
+      if (o.hidden && o.selected) f.iface.value = "";
+    });
     show(".f-addr", m === "static" || m === "dhcp-server");
     show(".f-gw", m === "static");
     show(".f-dns", m === "static" || m === "dhcp-client");
     show(".f-def", m === "static" || m === "dhcp-client");
   }
-  function portForm(i, prof) {
-    var p = prof ? { mode: prof.mode, addresses: prof.addresses, gateway: prof.gateway, dns: prof.dns, default_route: prof.default_route } : null;
-    if (p && ["dhcp-client", "static", "off"].indexOf(p.mode) < 0) p.mode = "dhcp-client";
-    return '<form class="form-row port-form" style="margin-top:12px;align-items:flex-end;flex-wrap:wrap">' +
-      fieldsHtml(p, { modes: ["dhcp-client", "static", "off"] }) +
+  function portForm(i, prof, guardedPort) {
+    var src = prof || i.saved;
+    var p = src ? { mode: src.mode, addresses: src.addresses, gateway: src.gateway, dns: src.dns, default_route: src.default_route } : null;
+    var modes = guardedPort || i.wireless ? ["dhcp-client", "static", "off"] : ["dhcp-client", "static", "dhcp-server", "off"];
+    if (!p) p = { mode: guardedPort || i.wireless ? "dhcp-client" : (["dhcp-server", "static", "dhcp-client"].indexOf(i.mode) >= 0 ? i.mode : "dhcp-server"),
+      addresses: i.profile_addresses || "", gateway: "", dns: "", default_route: false };
+    if (modes.indexOf(p.mode) < 0) p.mode = "dhcp-client";
+    var why = guardedPort ? "People reach this box through this port, so a change that could cut them off undoes itself after 3 minutes unless someone presses Keep." :
+      !i.carrier && !i.wireless ? "Nothing is plugged in, so the settings are saved and start when a cable is. Use Gateway, DNS and Default route for a network you\u2019ll reach the box through later; leave them empty for a cable to a BMC." :
+      "Use Gateway, DNS and Default route for a network you\u2019ll reach the box through; leave them empty for a cable to a BMC.";
+    return '<form class="form-row port-form" data-guarded="' + (guardedPort ? 1 : 0) + '" style="margin-top:12px;align-items:flex-end;flex-wrap:wrap">' +
+      fieldsHtml(p, { modes: modes }) +
       '<button type="submit"' + (busy[i.name] ? " disabled" : "") + ">Apply</button>" +
-      '<button type="button" class="secondary" data-act="cancel-edit">Cancel</button></form>' +
-      '<p class="hint">' + (prof ? "Changes the connection <b>" + esc(prof.name) + "</b>. " : "") +
-      "People reach this box through this port, so a change that could cut them off undoes itself after 3 minutes unless someone presses Keep.</p>";
+      '<button type="button" class="secondary" data-act="cancel-edit">Cancel</button>' +
+      (!guardedPort ? '<button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" : "") + "</form>" +
+      '<p class="hint">' + (src ? "Changes the connection <b>" + esc(src.name) + "</b>. " : "") + why + "</p>";
   }
 
   // Saved connections (NetworkManager profiles), for administrators.
@@ -122,13 +172,14 @@
         '</td><td class="row-actions">' +
         '<button class="secondary" data-pact="edit" data-uuid="' + esc(p.uuid) + '"' + (profEdit ? " disabled" : "") + ">Edit</button> " +
         (p.active ? '<button class="secondary" data-pact="down" data-uuid="' + esc(p.uuid) + '">Turn off</button> ' :
-          '<span class="use-pick"><select data-use="' + esc(p.uuid) + '">' + (data.interfaces || []).map(function (i) {
+          !(data.interfaces || []).some(function (i) { return !!i.wireless === (p.type === "wifi"); }) ? '<span class="muted">no ' + (p.type === "wifi" ? "Wi-Fi" : "Ethernet") + " port</span> " :
+          '<span class="use-pick"><select data-use="' + esc(p.uuid) + '">' + (data.interfaces || []).filter(function (i) { return !!i.wireless === (p.type === "wifi"); }).map(function (i) {
             return '<option value="' + esc(i.name) + '"' + (p.iface === i.name ? " selected" : "") + ">" + esc(i.name) + "</option>";
           }).join("") + '</select><button class="secondary" data-pact="up" data-uuid="' + esc(p.uuid) + '">Use</button></span> ') +
         '<button class="secondary" data-pact="delete" data-uuid="' + esc(p.uuid) + '" title="Delete this connection">\u2715</button></td></tr>';
       if (profEdit === p.uuid) row += '<tr><td colspan="5">' + profileForm(p) + "</td></tr>";
       return row;
-    }).join("") + "</tbody></table>" : '<p class="muted">No Ethernet connections saved.</p>';
+    }).join("") + "</tbody></table>" : '<p class="muted">No connections saved.</p>';
     return h + "</section>";
   }
   function profileForm(p) {
@@ -143,15 +194,20 @@
   function guarded(url, body, label, done) {
     var q = Object.assign({}, body, { dry_run: true });
     return api("POST", url, q).then(function (v) {
+      var forGood = noUndo && v.guarded;
       var text = label + "\n\n" + v.message;
-      if (v.guarded && v.level === "warn") text = "\u26a0 " + text + "\n\nApply it?";
+      if (forGood) text = "\u26a0 " + label + "\n\n" + v.message.replace(/,? ?(or|and press Keep, or) the old settings come back after [^.]*\./, ".") +
+        "\n\nMoving the box is ticked: this change stays even if this page loses the box. If it\u2019s wrong, you\u2019ll need a screen and keyboard on the box to fix it.\n\nApply it for good?";
+      else if (v.guarded && v.level === "warn") text = "\u26a0 " + text + "\n\nApply it?";
       else text += "\n\nApply it?";
       if (!confirm(text)) return null;
+      if (forGood) { body = Object.assign({}, body, { no_undo: true }); noUndo = false; }
       return api("POST", url, body).then(function (d) {
         if (d.pending && d.level === "info") autoKeep(d.pending.id);
         else if (d.pending && window.WCNetPending) window.WCNetPending();
         return d;
       }, function (e) {
+        if (forGood && /fetch|network|Failed/i.test(e.message)) throw new Error("This page lost the box, as expected. The change stays; reach the box on its new network.");
         if (v.guarded && /fetch|network|Failed/i.test(e.message)) {
           throw new Error("This page lost the box, as expected for this change." + (v.new_url ? " Open " + v.new_url + " within 3 minutes and press Keep." :
             " Reach it at its new address within 3 minutes and press Keep.") + " Otherwise the old settings come back.");
@@ -184,13 +240,16 @@
       (i.addresses.length && scanOn ? ' <a class="btn secondary scan-link" href="scan.html?iface=' + encodeURIComponent(i.name) + '" title="Open the scanner on this port\u2019s subnet">Scanner</a>' : "") + "</div>";
     var prof = activeProfile(i.name);
     var prot = data.protected && data.protected[i.name];
-    var adminEdit = data.admin && nmcli && (i.uplink || users.length || prot) && i.nm_managed !== false;
+    var guardedPort = !!(i.uplink || users.length || prot);
+    var adminEdit = data.admin && nmcli && i.nm_managed !== false;
     if (prof) h += '<div class="port-sub">Connection: <b>' + esc(prof.name) + "</b> \u00b7 " + esc(profSummary(prof)) + "</div>";
+    else if (i.saved) h += '<div class="port-sub">Saved for this port: <b>' + esc(i.saved.name) + "</b> \u00b7 " + esc(profSummary(i.saved)) +
+      ' <span class="muted">(' + (i.wireless ? "joins when the network is in range" : i.carrier ? "not active" : "starts when a cable is plugged in") + ")</span></div>";
     if ((editable || adminEdit) && !editing[i.name]) {
       h += '<div class="form-row" style="margin-top:10px"><button type="button" class="secondary" data-act="edit"' + (busy[i.name] ? " disabled" : "") + ">Edit</button>" +
         (editable ? ' <button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" : "") + "</div>";
     } else if (adminEdit) {
-      h += portForm(i, prof);
+      h += portForm(i, prof, guardedPort);
     } else if (editable) {
       var mode = ["dhcp-server", "static", "dhcp-client", "off"].indexOf(i.mode) >= 0 ? i.mode : "dhcp-server";
       var addr = i.profile_addresses || (mode === "dhcp-server" ? "192.168.100.1/24" : "");
@@ -250,14 +309,19 @@
       return;
     }
     var pre = data.nmcli ? "" : '<section class="panel"><p class="error">NetworkManager (nmcli) isn\u2019t installed, so ports can only be viewed here, not changed. AlmaLinux has it by default; on Debian install network-manager and let it manage the spare ports.</p></section>';
-    $("ifaces").innerHTML = pre + data.interfaces.map(card).join("") + profilesPanel();
+    var mdns = data.mdns_name ? '<p class="hint" style="margin:0 0 6px">On a new network, open <b>https://' + esc(data.mdns_name) + '/</b> from a computer on the same network to find this box without knowing its address (where the network allows mDNS).</p>' : "";
+    var moving = data.admin && nmcli ? '<section class="panel">' + mdns + '<label class="tb-check" title="For when you are about to take the box to another network">' +
+      '<input type="checkbox" id="no-undo"' + (noUndo ? " checked" : "") + "> <b>Moving the box:</b> apply the next change for good, even if it cuts this page off (no 3-minute undo)</label></section>" : "";
+    $("ifaces").innerHTML = pre + moving + data.interfaces.map(card).join("") + profilesPanel();
     Array.prototype.forEach.call(document.querySelectorAll(".port-form, .profile-form"), function (f) {
-      f.mode.addEventListener("change", function () {
-        if (f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
+      f.addEventListener("change", function (ev) {
+        if (ev.target === f.mode && f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
         syncFields(f);
       });
       syncFields(f);
     });
+    var nu = $("no-undo");
+    if (nu) nu.addEventListener("change", function () { noUndo = nu.checked; });
     var last = data.last_change;
     if (last && Date.now() / 1000 - last.time < 600 && !data.pending) {
       $("ifaces").insertAdjacentHTML("afterbegin", '<section class="panel"><p class="' + (last.ok ? "hint" : "error") + '" style="margin:0">' + esc(last.text) + "</p></section>");
@@ -287,7 +351,8 @@
   $("ifaces").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target;
-    if (f.classList.contains("port-form") || f.classList.contains("profile-form")) return submitFull(f);
+    var quickServer = f.classList.contains("port-form") && f.getAttribute("data-guarded") !== "1" && f.mode.value === "dhcp-server";
+    if (!quickServer && (f.classList.contains("port-form") || f.classList.contains("profile-form"))) return submitFull(f);
     var name = f.closest(".iface").getAttribute("data-iface");
     var body = { mode: f.mode.value, addresses: f.addresses.value.trim() };
     if (!confirm("Set " + name + " to " + MODE_LABEL[body.mode] + (body.addresses && ["static", "dhcp-server"].indexOf(body.mode) >= 0 ? " with " + body.addresses : "") + "?")) return;
@@ -324,6 +389,21 @@
       return load();
     });
   }
+  function wifiScan(b) {
+    var f = b.closest("form");
+    var dev = f.iface.value || ((data.interfaces || []).filter(function (i) { return i.wireless; })[0] || {}).name;
+    if (!dev) { flash("This box has no Wi-Fi port.", false); render(); return; }
+    b.disabled = true;
+    b.textContent = "Looking\u2026";
+    api("GET", "api/netwifi/" + encodeURIComponent(dev)).then(function (d) {
+      var dl = f.querySelector("#wifi-ssids");
+      dl.innerHTML = d.networks.map(function (n) {
+        return '<option value="' + esc(n.ssid) + '">' + esc(n.signal + "% " + (n.security || "open")) + "</option>";
+      }).join("");
+      b.textContent = d.networks.length ? d.networks.length + " found: pick in Network" : "None found";
+      f.ssid.focus();
+    }).catch(function (e) { b.textContent = "Find networks"; alert(e.message); }).then(function () { b.disabled = false; });
+  }
   function flash(text, ok) { notes._profiles = { text: text, ok: ok }; }
   function profAction(b) {
     var act = b.getAttribute("data-pact"), uuid = b.getAttribute("data-uuid");
@@ -353,6 +433,8 @@
   $("ifaces").addEventListener("click", function (ev) {
     var pb = ev.target.closest("button[data-pact]");
     if (pb) { profAction(pb); return; }
+    var ws = ev.target.closest("button[data-act=wifi-scan]");
+    if (ws) { wifiScan(ws); return; }
     var eb = ev.target.closest("button[data-act=edit], button[data-act=cancel-edit]");
     if (eb) {
       var nm = eb.closest(".iface").getAttribute("data-iface");

@@ -53,7 +53,7 @@ fi
 # ---------------------------------------------------------------- services
 say "Stopping services"
 if have systemctl; then
-    systemctl disable --now webconsole.service webconsole-auth.socket webconsole-users.socket 2>/dev/null
+    systemctl disable --now webconsole.service webconsole-auth.socket webconsole-users.socket webconsole-avahi.path 2>/dev/null
     for u in $(systemctl list-units --all --plain --no-legend 'webconsole-system@*' 'webconsole-auth@*' 'webconsole-users@*' 2>/dev/null | awk '{print $1}'); do
         systemctl stop "$u" 2>/dev/null
     done
@@ -63,7 +63,15 @@ rm -f /etc/systemd/system/webconsole.service \
       /etc/systemd/system/webconsole-auth@.service \
       /etc/systemd/system/webconsole-users.socket \
       /etc/systemd/system/webconsole-users@.service \
-      /etc/systemd/system/webconsole-system@.service
+      /etc/systemd/system/webconsole-system@.service \
+      /etc/systemd/system/webconsole-avahi.path \
+      /etc/systemd/system/webconsole-avahi.service
+# avahi itself stays (other things may use <hostname>.local); only our
+# web console announcement goes.
+if [ -f /etc/avahi/services/webconsole.service ]; then
+    rm -f /etc/avahi/services/webconsole.service
+    have systemctl && systemctl try-reload-or-restart avahi-daemon 2>/dev/null
+fi
 if have systemctl; then
     systemctl daemon-reload 2>/dev/null
     systemctl reset-failed 'webconsole*' 2>/dev/null
@@ -88,7 +96,7 @@ if have ufw && ufw show added 2>/dev/null | grep -q "^ufw allow 8101:8108/tcp co
     ufw delete allow 8101:8108/tcp >/dev/null
 fi
 # file share FTP / SFTP / NFS ports
-for port in 21/tcp 50100-50119/tcp 2222/tcp 2049/tcp; do
+for port in 21/tcp 50100-50119/tcp 2222/tcp 2049/tcp 5353/udp; do
     if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1 &&
        firewall-cmd -q --permanent --query-port=$port 2>/dev/null; then
         firewall-cmd -q --permanent --remove-port=$port

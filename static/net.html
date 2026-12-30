@@ -25,6 +25,7 @@
       <li><b>DHCP server</b>: this box hands out addresses on that port. The address it got shows up under port settings.</li>
     </ul>
     <p class="hint">Then use <b>Find BMCs</b>: it asks every address on that subnet for an IPMI reply (UDP 623), and lists anything else that answered too. The ports people reach this box through (its uplink, and any port a web session comes in on) can only be changed by administrators, with <b>Edit</b>. A change there that could cut someone off undoes itself after 3 minutes unless someone presses <b>Keep</b>.</p>
+    <p class="hint">Taking the box to another network? Administrators can set a port up for it ahead of time: an unplugged port keeps its settings (with gateway and DNS) and starts when a cable goes in, and a Wi-Fi network added under <b>Saved connections</b> is joined whenever it&rsquo;s in range.</p>
   </section>
 
   <div id="ifaces"><p class="muted">Loading…</p></div>

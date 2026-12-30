@@ -35,11 +35,22 @@ IPV6_MODES = ("auto", "dhcp", "manual", "ignore", "disabled", "link-local")
 SNAP_KEYS = ("connection.id", "connection.interface-name", "connection.autoconnect",
              "connection.autoconnect-priority", "802-3-ethernet.mac-address",
              "ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns",
-             "ipv4.never-default", "ipv4.ignore-auto-dns", "ipv6.method")
+             "ipv4.never-default", "ipv4.ignore-auto-dns", "ipv6.method",
+             "802-11-wireless.ssid", "802-11-wireless.hidden", "802-11-wireless-security.key-mgmt",
+             "802-1x.eap", "802-1x.phase2-auth", "802-1x.identity")
+SECRET_KEYS = ("802-11-wireless-security.psk", "802-1x.password")
+# Left out when empty: setting these to nothing is refused or means "remove".
+SKIP_BLANK = ("802-11-wireless", "802-1x")
 SHOW_KEYS = ("connection.id", "connection.uuid", "connection.type", "connection.interface-name",
              "connection.autoconnect", "connection.autoconnect-priority",
              "802-3-ethernet.mac-address", "ipv4.method", "ipv4.addresses", "ipv4.gateway",
-             "ipv4.dns", "ipv4.never-default", "ipv6.method", "GENERAL.DEVICES", "GENERAL.STATE")
+             "ipv4.dns", "ipv4.never-default", "ipv6.method",
+             "802-11-wireless.ssid", "802-11-wireless.hidden", "802-11-wireless-security.key-mgmt",
+             "802-11-wireless-security.psk", "802-1x.eap", "802-1x.identity", "802-1x.password",
+             "GENERAL.DEVICES", "GENERAL.STATE")
+WIFI_TYPES = ("802-11-wireless", "wifi")
+ETH_TYPES = ("802-3-ethernet", "ethernet")
+SECURITY = ("none", "wpa-psk", "sae", "wpa-eap")
 
 CONFIRM_SECONDS = int(os.environ.get("WEBCONSOLE_NET_CONFIRM_SECONDS", "") or 180)
 
@@ -71,8 +82,8 @@ def have_nm():
     return bool(shutil.which("nmcli"))
 
 
-async def _show(uuid, keys=SHOW_KEYS):
-    rc, out, err = await run("nmcli", "-t", "-f", ",".join(k for k in keys if not k.startswith("GENERAL.")),
+async def _show(uuid, keys=SHOW_KEYS, secrets=False):
+    rc, out, err = await run("nmcli", *(["--show-secrets"] if secrets else []), "-t", "-f", ",".join(k for k in keys if not k.startswith("GENERAL.")),
                              "connection", "show", uuid)
     if rc != 0:
         raise NetError((err or out).strip() or "no such connection")
@@ -91,7 +102,24 @@ async def _show(uuid, keys=SHOW_KEYS):
 
 def _profile_view(info):
     method = _blank(info.get("ipv4.method"))
-    return {
+    wifi = info.get("connection.type") in WIFI_TYPES
+    km = _blank(info.get("802-11-wireless-security.key-mgmt"))
+    extra = {}
+    if wifi:
+        eap = _blank(info.get("802-1x.eap")).split(",")[0]
+        extra = {
+            "ssid": info.get("802-11-wireless.ssid", ""),
+            "hidden": info.get("802-11-wireless.hidden") == "yes",
+            "security": km if km in SECURITY else ("none" if not km else km),
+            "eap": eap or "peap",
+            "identity": _blank(info.get("802-1x.identity")),
+            "has_password": bool(_blank(info.get("802-11-wireless-security.psk")) or
+                                 _blank(info.get("802-1x.password")) or
+                                 info.get("802-11-wireless-security.psk") == "<hidden>" or
+                                 info.get("802-1x.password") == "<hidden>"),
+        }
+    v = {
+        "type": "wifi" if wifi else "ethernet",
         "uuid": info.get("connection.uuid"),
         "name": info.get("connection.id"),
         "iface": _blank(info.get("connection.interface-name")),
@@ -108,10 +136,12 @@ def _profile_view(info):
         "active": bool(_blank(info.get("GENERAL.DEVICES"))),
         "ours": (info.get("connection.id") or "").startswith(netctl.PROFILE_PREFIX),
     }
+    v.update(extra)
+    return v
 
 
 async def list_profiles():
-    """Every Ethernet profile, active ones first."""
+    """Every Ethernet and Wi-Fi profile, active ones first."""
     if not have_nm():
         return []
     rc, out, _ = await run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show")
@@ -120,7 +150,7 @@ async def list_profiles():
     out_list = []
     for line in out.splitlines():
         parts = _SPLIT.split(line)
-        if len(parts) < 2 or parts[1] not in ("802-3-ethernet", "ethernet"):
+        if len(parts) < 2 or parts[1] not in ETH_TYPES + WIFI_TYPES:
             continue
         try:
             p = _profile_view(await _show(parts[0]))
@@ -215,6 +245,26 @@ def clean_fields(data, ifaces):
     f["autoconnect"] = bool(data.get("autoconnect", True))
     ipv6 = str(data.get("ipv6") or "").strip()
     f["ipv6"] = ipv6 if ipv6 in IPV6_MODES else ""
+    f["type"] = "wifi" if data.get("type") == "wifi" else "ethernet"
+    if f["type"] == "wifi":
+        if mode == "dhcp-server":
+            raise NetError("DHCP server mode isn't available for Wi-Fi here")
+        ssid = str(data.get("ssid") or "")
+        if not ssid.strip() or len(ssid.encode("utf-8")) > 32:
+            raise NetError("Enter the Wi-Fi network name (SSID), up to 32 characters")
+        f["ssid"] = ssid
+        f["hidden"] = bool(data.get("hidden"))
+        sec = data.get("security") or "wpa-psk"
+        if sec not in SECURITY:
+            raise NetError("unknown Wi-Fi security: %s" % sec)
+        f["security"] = sec
+        f["password"] = str(data.get("password") or "")
+        if sec in ("wpa-psk", "sae") and f["password"] and not 8 <= len(f["password"]) <= 63:
+            raise NetError("A WPA password is 8 to 63 characters")
+        f["eap"] = data.get("eap") if data.get("eap") in ("peap", "ttls") else "peap"
+        f["identity"] = str(data.get("identity") or "").strip()
+        if sec == "wpa-eap" and not f["identity"]:
+            raise NetError("WPA-Enterprise needs a user name")
     return f
 
 
@@ -230,6 +280,61 @@ def nm_args(f):
     if f.get("ipv6"):
         a += ["ipv6.method", f["ipv6"]]
     return a
+
+
+def wifi_args(f, new):
+    """nmcli setting/value pairs for a Wi-Fi profile's network and security.
+    A password left empty keeps the saved one (on a change)."""
+    a = ["802-11-wireless.ssid", f["ssid"], "802-11-wireless.hidden", "yes" if f["hidden"] else "no"]
+    sec = f["security"]
+    if sec == "none":
+        return a
+    a += ["802-11-wireless-security.key-mgmt", sec]
+    if sec in ("wpa-psk", "sae"):
+        if f["password"]:
+            a += ["802-11-wireless-security.psk", f["password"]]
+        elif new:
+            raise NetError("Enter the Wi-Fi password")
+    else:
+        a += ["802-1x.eap", f["eap"], "802-1x.phase2-auth", "mschapv2", "802-1x.identity", f["identity"]]
+        if f["password"]:
+            a += ["802-1x.password", f["password"]]
+        elif new:
+            raise NetError("Enter the WPA-Enterprise password")
+    return a
+
+
+async def wifi_networks(dev):
+    """Wi-Fi networks in range of dev: [{ssid, signal, security}], strongest first."""
+    rc, out, _ = await run("nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                           "ifname", dev, "--rescan", "auto", timeout=25)
+    if rc != 0:
+        return []
+    best = {}
+    for line in out.splitlines():
+        parts = _SPLIT.split(line)
+        if len(parts) < 3:
+            continue
+        ssid = _unesc(parts[0])
+        if not ssid:
+            continue
+        sig = int(parts[1]) if parts[1].isdigit() else 0
+        if ssid not in best or best[ssid]["signal"] < sig:
+            best[ssid] = {"ssid": ssid, "signal": sig, "security": _unesc(parts[2])}
+    return sorted(best.values(), key=lambda n: -n["signal"])
+
+
+async def saved_for_port(dev, mac):
+    """The saved connection a port would use when no connection is active on
+    it: our quick-setting profile first, then one tied to its name or MAC."""
+    profs = await list_profiles()
+    for n in netctl.profile_names(dev):
+        for p in profs:
+            if p["name"] == n:
+                return p
+    mine = [p for p in profs if p["iface"] == dev or (mac and p["mac"] == mac.lower())]
+    mine.sort(key=lambda p: not p["autoconnect"])
+    return mine[0] if mine else None
 
 
 # ---------------------------------------------------------------- guarded changes
@@ -265,7 +370,12 @@ class Guard(object):
             try:
                 snap["profiles"][u] = await _show(u, SNAP_KEYS)
             except NetError:
-                pass
+                continue
+            if snap["profiles"][u].get("802-11-wireless.ssid"):
+                try:
+                    snap["profiles"][u].update(await _show(u, SECRET_KEYS, secrets=True))
+                except NetError:
+                    pass
         return snap
 
     def start(self, pending):
@@ -307,9 +417,11 @@ class Guard(object):
         errors = []
         for uuid, keys in p.snapshot["profiles"].items():
             args = []
-            for k in SNAP_KEYS:
+            for k in SNAP_KEYS + SECRET_KEYS:
                 if k in keys:
                     v = _blank(keys[k])
+                    if not v and k.startswith(SKIP_BLANK):
+                        continue
                     args += [k, v]
             rc, out, err = await run("nmcli", "connection", "modify", uuid, *args)
             if rc != 0:

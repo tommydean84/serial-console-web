@@ -30,7 +30,10 @@ your laptop.
   consoles included) on its own port of the box, from your laptop
 * **File browser for SSH consoles:** browse, upload, download and edit files over the
   terminal's own login (SFTP), optionally following the shell's folder
-* **Network Connections page:** set up a spare port to reach a BMC on a direct cable
+* **Network Connections page:** set up a spare port to reach a BMC on a direct cable;
+  administrators also manage the box's own wired and Wi-Fi connections (NetworkManager),
+  with an automatic undo for changes that would cut them off, and can set the box up
+  for another network before moving it. It answers as `<hostname>.local` (avahi)
 * **Network scanner:** find devices on a subnet, with their open ports, MAC vendor,
   host and NetBIOS names, and buttons to connect
 * **Tools page:** ping, traceroute and "is this TCP port open?" from the box
@@ -44,7 +47,7 @@ your laptop.
                                     └── /api, /ws ──▶ Python backend 127.0.0.1:8080
                                                        ├── /dev/ttyUSB0, ttyUSB1, …
                                                        ├── ipmitool sol / ssh / telnet
-                                                       └── nmcli (spare Ethernet ports)
+                                                       └── nmcli (Ethernet and Wi-Fi ports)
  browser ──HTTPS──▶ lighttpd :8101-8108 ──▶ backend 127.0.0.1:18101-18108 ──▶ device web pages
 ```
 
@@ -418,8 +421,45 @@ themselves, so a typo can't strand the box. Only one such change can wait at a t
 Ports NetworkManager doesn't manage (set up in `/etc/network/interfaces` or netplan)
 can't be changed here.
 
-**Saved connections (administrators)** lists NetworkManager's Ethernet connection
-profiles: **Add connection**, **Edit** (name, port, mode, addresses, gateway, DNS,
+Administrators get the same full form on spare ports too, plus DHCP server mode and
+**Find BMCs**. Leave gateway, DNS and default route empty for a cable to a BMC, or fill
+them in for a network you'll reach the box through later.
+
+**Taking the box to another network (headless).** Set it up before you leave, without
+cutting yourself off:
+
+* **Wired:** **Edit** the unplugged port and give it DHCP client or a static address
+  with gateway and DNS. The settings are saved in the connection NetworkManager uses
+  for that port, and they start when a cable goes in. The card shows *Saved for this
+  port … starts when a cable is plugged in*.
+* **Wi-Fi:** under **Saved connections**, **Add connection** with type Wi-Fi: network
+  name (SSID, or **Find networks** to pick one in range), security (open, WPA/WPA2 or
+  WPA3 Personal, or WPA/WPA2 Enterprise with PEAP or TTLS, user name and password), and
+  the address settings. A new Wi-Fi connection doesn't take over from the one you're
+  using; the box joins it by itself wherever it's in range. Passwords are kept by
+  NetworkManager and never sent back to the page (leave the box empty to keep the
+  saved one).
+* **Moving the box:** to make a change that will cut the page off on purpose, tick
+  **Moving the box** at the top of the page first. The next change is applied for good,
+  with no Keep/undo. If it's wrong, you'll need a screen and keyboard on the box.
+
+At the other end, open `https://<hostname>.local/` (see below) or look the box up in the
+DHCP server's leases. If all else fails, a local screen and keyboard and `nmtui` fix
+anything.
+
+**`<hostname>.local`.** The installer adds avahi (`avahi-daemon` on Debian, `avahi` on
+AlmaLinux) and opens mDNS (UDP 5353) in firewalld/UFW. On any network it joins, the box
+answers to `<hostname>.local`, and Bonjour/mDNS browsers list it as *<hostname> web
+console*. Windows 10/11, macOS and most Linux desktops resolve `.local` names without
+extra software. Set the name you want with `hostnamectl set-hostname <name>`. The new
+name works right away; a small watcher (`webconsole-avahi.path`) restarts avahi when
+the hostname changes. Use a different hostname on each box; if two match, avahi calls
+the second one `<name>-2.local`. It only works on the same subnet (mDNS doesn't cross
+routers), and some guest and corporate Wi-Fi blocks it. The self-signed certificate
+includes the `.local` name for new installs.
+
+**Saved connections (administrators)** lists NetworkManager's Ethernet and Wi-Fi
+connection profiles: **Add connection**, **Edit** (name, port, mode, addresses, gateway, DNS,
 default route, connect automatically, IPv6), **Use** on a port, **Turn off** and delete.
 Using, changing or turning off a connection on a port people come in through goes
 through the same warning and Keep/undo. A connection that a port people come in through

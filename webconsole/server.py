@@ -712,6 +712,7 @@ async def api_meta(request):
         "share": cfg.enable_share,
         "scan": cfg.enable_scan,
         "hostname": os.uname().nodename,
+        "mdns_name": system.mdns_name(),
         "baud_rates": [b for b in BAUD_RATES if b in BAUD_CONST],
         "data_bits": sorted(DATA_BITS), "parities": list(PARITIES),
         "stop_bits": list(STOP_BITS), "flow_controls": list(FLOW_CONTROLS),
@@ -996,9 +997,15 @@ async def api_net(request):
     d = await netctl.list_ifaces(cfg.net_ifaces, clients)
     admin = bool((auth.session_of(request) or {}).get("admin"))
     d["admin"] = admin
+    d["mdns_name"] = system.mdns_name()
     if admin and d.get("nmcli"):
         d["profiles"] = await nmprofiles.list_profiles()
         d["protected"] = await nmprofiles.protected_ports(clients)
+        for i in d["interfaces"]:
+            if not i.get("connection") and i.get("nm_managed") is not False:
+                sp = await nmprofiles.saved_for_port(i["name"], i.get("mac"))
+                if sp and sp["autoconnect"]:
+                    i["saved"] = sp
     d["pending"] = nmprofiles.GUARD.pending.view() if nmprofiles.GUARD.pending else None
     d["last_change"] = nmprofiles.GUARD.last
     return web.json_response(d)
@@ -1065,6 +1072,23 @@ async def _guarded(request, dev, new_fields, apply, summary_text, current_mode=N
     if protected and nmprofiles.GUARD.pending:
         return _json_error("Another network change (on %s) is waiting to be kept or undone first"
                            % nmprofiles.GUARD.pending.dev, 409)
+    if protected and data.get("no_undo"):
+        # The admin is moving the box to another network: apply for good.
+        async def for_good():
+            await asyncio.sleep(1.0)
+            try:
+                msg, _ = await apply()
+                log.warning("%s@%s network (no undo): %s on %s: %s", user, ip, summary_text, dev, msg)
+                nmprofiles.GUARD.last = {"text": "%s changed %s for good (%s): %s" % (user, dev, summary_text, msg),
+                                         "ok": True, "time": time.time()}
+            except Exception as e:
+                log.warning("%s@%s network (no undo): %s on %s failed: %s", user, ip, summary_text, dev, e)
+                nmprofiles.GUARD.last = {"text": "Changing %s (%s) failed: %s" % (dev, summary_text, e),
+                                         "ok": False, "time": time.time()}
+        asyncio.ensure_future(for_good())
+        return web.json_response({"message": "Applying for good, with no undo. If this page stops answering, "
+                                             "reach the box on its new network.", "level": verdict["level"],
+                                  "assessment": verdict["message"], "no_undo": True})
     if not protected:
         try:
             msg, _ = await apply()
@@ -1118,6 +1142,14 @@ async def api_net_port(request):
     except netctl.NetError as e:
         return _json_error(str(e))
     uuid = await nmprofiles.active_uuid(dev)
+    wireless = os.path.exists("/sys/class/net/%s/wireless" % dev)
+    if wireless and f["mode"] == "dhcp-server":
+        return _json_error("DHCP server mode isn't available on a Wi-Fi port here")
+    saved = None
+    if not uuid:
+        saved = await nmprofiles.saved_for_port(dev, netctl.mac_of(dev))
+        if wireless and not saved:
+            return _json_error("%s isn't connected to a Wi-Fi network. Add one under Saved connections." % dev)
     current_mode = None
     if uuid:
         request["net_touch"] = [uuid]
@@ -1128,7 +1160,7 @@ async def api_net_port(request):
 
     async def apply():
         created = []
-        u = uuid
+        u = uuid or (saved and saved["uuid"])
         if u:
             await nmprofiles._nm("connection", "modify", u, *nmprofiles.nm_args(f))
         else:
@@ -1142,8 +1174,19 @@ async def api_net_port(request):
         if f["mode"] == "off":
             await nmprofiles._nm("device", "disconnect", dev)
             return "%s is off." % dev, created
+        name = saved["name"] if saved and not uuid else None
+        if not uuid:
+            # A port turned off by hand stays blocked from connecting by
+            # itself (until a reboot); this lifts that.
+            await netctl.run("nmcli", "device", "set", dev, "autoconnect", "yes")
+        if not wireless and netctl._read("/sys/class/net/%s/carrier" % dev) != "1":
+            # Nothing plugged in: saved now, started by NetworkManager when a cable is.
+            return "Saved%s. %s has no cable plugged in, so it starts as %s when one is." % (
+                " in " + name if name else "", dev, nmprofiles.summary(f)), created
         rc, out, e = await netctl.run("nmcli", "connection", "up", u, "ifname", dev, timeout=60)
         if rc != 0:
+            if name and wireless:
+                return "Saved in %s. It isn't in range now; %s joins it when it is." % (name, dev), created
             raise netctl.NetError((e or out).strip() or "couldn't bring %s up" % dev)
         return "%s is now %s." % (dev, nmprofiles.summary(f)), created
     return await _guarded(request, dev, f, apply, "%s set to %s" % (dev, nmprofiles.summary(f)), current_mode)
@@ -1162,6 +1205,16 @@ async def api_net_profile_save(request):
         if not f["name"]:
             raise netctl.NetError("Give the connection a name")
         cur = nmprofiles._profile_view(await nmprofiles._show(uuid)) if uuid else None
+        if cur and cur["type"] != f["type"]:
+            raise netctl.NetError("A saved connection can't change between Ethernet and Wi-Fi; add a new one")
+        wifi = f["type"] == "wifi"
+        if wifi:
+            # A new security type needs its password, not the old one's.
+            wargs = nmprofiles.wifi_args(f, new=not cur or cur["security"] != f["security"])
+            if f["iface"] and not os.path.exists("/sys/class/net/%s/wireless" % f["iface"]):
+                raise netctl.NetError("%s isn't a Wi-Fi port" % f["iface"])
+        elif f["iface"] and os.path.exists("/sys/class/net/%s/wireless" % f["iface"]):
+            raise netctl.NetError("%s is a Wi-Fi port; choose Wi-Fi as the type" % f["iface"])
         if any(p["name"] == f["name"] and p["uuid"] != uuid for p in await nmprofiles.list_profiles()):
             raise netctl.NetError("A connection called %s exists already" % f["name"])
     except netctl.NetError as e:
@@ -1173,21 +1226,30 @@ async def api_net_profile_save(request):
     async def apply():
         base = ["connection.id", f["name"], "connection.interface-name", f["iface"]]
         if uuid:
+            if wifi:
+                base += wargs
+                if f["security"] == "none":
+                    base += ["remove", "802-11-wireless-security"]
             await nmprofiles._nm("connection", "modify", uuid, *(base + nmprofiles.nm_args(f)))
+            if wifi and f["security"] != "wpa-eap" and cur["security"] == "wpa-eap":
+                await nmprofiles._nm("connection", "modify", uuid, "remove", "802-1x")
             if dev:
                 rc, out, e = await netctl.run("nmcli", "connection", "up", uuid, "ifname", dev, timeout=60)
                 if rc != 0:
                     raise netctl.NetError((e or out).strip() or "couldn't bring it up again")
                 return "Saved %s and applied it on %s." % (f["name"], dev), []
             return "Saved %s." % f["name"], []
-        args = ["connection", "add", "type", "ethernet", "con-name", f["name"]]
+        args = ["connection", "add", "type", "wifi" if wifi else "ethernet", "con-name", f["name"]]
         args += ["ifname", f["iface"]] if f["iface"] else []
-        rc, out, e = await netctl.run("nmcli", *(args + nmprofiles.nm_args(f)))
+        tail = (["ssid", f["ssid"]] + wargs if wifi else []) + nmprofiles.nm_args(f)
+        rc, out, e = await netctl.run("nmcli", *(args + tail))
         if rc != 0 and not f["iface"] and "ifname" in (e + out).lower():
-            rc, out, e = await netctl.run("nmcli", *(args + ["ifname", "*"] + nmprofiles.nm_args(f)))
+            rc, out, e = await netctl.run("nmcli", *(args + ["ifname", "*"] + tail))
         if rc != 0:
             raise netctl.NetError((e or out).strip() or "nmcli failed")
         m = re.search(r"\(([0-9a-f-]{36})\)", out)
+        if f["iface"] and f["autoconnect"] and not await nmprofiles.active_uuid(f["iface"]):
+            await netctl.run("nmcli", "device", "set", f["iface"], "autoconnect", "yes")
         if m and f["autoconnect"]:
             await asyncio.sleep(2)
             try:
@@ -1197,6 +1259,9 @@ async def api_net_profile_save(request):
             if now.get("active"):
                 return ("Added %s. NetworkManager started it on %s right away, because that port was free and "
                         "Connect automatically is on." % (f["name"], now["device"])), []
+        if wifi and f["autoconnect"]:
+            return "Added %s. The box joins %s by itself whenever it's in range and Wi-Fi isn't already connected." % (
+                f["name"], f["ssid"]), []
         return "Added %s." % f["name"], []
     return await _guarded(request, dev, f, apply, "%s saved as %s" % (f["name"], nmprofiles.summary(f)),
                           cur["mode"] if cur else None)
@@ -1261,6 +1326,17 @@ async def api_net_profile_action(request):
             return "%s is off (%s was disconnected)." % (dev, cur["name"]), []
         return await _guarded(request, dev, None, apply, "%s turned off on %s" % (cur["name"], dev))
     return _json_error("unknown action", 404)
+
+
+async def api_net_wifi(request):
+    """Wi-Fi networks a wireless port can see (admins)."""
+    err = _net_admin(request)
+    if err is not None:
+        return err
+    dev = request.match_info["iface"]
+    if dev not in _ports(request.app["hub"].cfg) or not os.path.exists("/sys/class/net/%s/wireless" % dev):
+        return _json_error("%s isn't a Wi-Fi port" % dev)
+    return web.json_response({"networks": await nmprofiles.wifi_networks(dev)})
 
 
 async def api_net_pending(request):
@@ -2194,6 +2270,7 @@ def make_app(cfg=None):
     r.add_post("/api/netprofiles/{uuid}/{action}", api_net_profile_action)
     r.add_delete("/api/netprofiles/{uuid}/{action}", api_net_profile_action)
     r.add_get("/api/netpending", api_net_pending)
+    r.add_get("/api/netwifi/{iface}", api_net_wifi)
     r.add_post("/api/netpending/{what}", api_net_pending)
     r.add_get("/api/sftp/{key}/list", api_sftp_list)
     r.add_get("/api/sftp/{key}/read", api_sftp_read)

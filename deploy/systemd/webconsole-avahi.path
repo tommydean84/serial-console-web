@@ -1,0 +1,9 @@
+[Unit]
+Description=Follow hostname changes for <hostname>.local (webconsole)
+After=avahi-daemon.service
+
+[Path]
+PathChanged=/etc/hostname
+
+[Install]
+WantedBy=multi-user.target

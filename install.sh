@@ -143,6 +143,8 @@ if command -v apt-get >/dev/null; then
     if ! dpkg -s nfs-kernel-server >/dev/null 2>&1; then
         apt-get install -y -q nfs-kernel-server && NFS_NEW=1 || true
     fi
+    # avahi: reach the box as <hostname>.local on any network it joins
+    apt-get install -y -q avahi-daemon || true
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
     if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
@@ -168,6 +170,8 @@ elif command -v dnf >/dev/null; then
     dnf install -y iputils traceroute || true
     # NFS for the file share (only runs while NFS serving is on in the page)
     dnf install -y nfs-utils || true
+    # avahi: reach the box as <hostname>.local on any network it joins
+    dnf install -y avahi || true
     # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
     # does not enable the standalone dnsmasq service.
     if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi
@@ -277,7 +281,7 @@ fi
 if [ ! -f "$ETC/tls/webconsole.crt" ]; then
     say "Creating self-signed TLS certificate (replace with your own CA's later)"
     FQDN=$(hostname -f 2>/dev/null || hostname)
-    SAN="DNS:$FQDN,DNS:$(hostname -s)"
+    SAN="DNS:$FQDN,DNS:$(hostname -s),DNS:$(hostname -s).local"
     for ip in $(hostname -I 2>/dev/null); do SAN="$SAN,IP:$ip"; done
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -sha256 \
         -subj "/CN=$FQDN" -addext "subjectAltName=$SAN" \
@@ -384,6 +388,8 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
         --add-port=2222/tcp --add-port=2049/tcp
     # Device web pages through the box, one HTTPS port per slot
     firewall-cmd -q --permanent --add-port=8101-8108/tcp
+    # mDNS, so <hostname>.local answers
+    firewall-cmd -q --permanent --add-service=mdns
     firewall-cmd -q --reload
     FW_DONE=firewalld
 fi
@@ -398,15 +404,16 @@ if command -v ufw >/dev/null; then
     ufw allow 2222/tcp comment webconsole >/dev/null
     ufw allow 2049/tcp comment webconsole >/dev/null
     ufw allow 8101:8108/tcp comment webconsole >/dev/null
+    ufw allow 5353/udp comment webconsole >/dev/null
     ufw status 2>/dev/null | grep -q '^Status: active' && FW_DONE=ufw
 fi
 FW_NOTE=
 if [ -z "$FW_DONE" ] && command -v nft >/dev/null &&
    nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop|hook input .*policy reject'; then
-    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (plus 8101-8108 for device web pages, and UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share) may be blocked. Add 'tcp dport { 80, 443, 8101-8108, 21, 50100-50119, 2222, 2049 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
+    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (plus 8101-8108 for device web pages, UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share, and UDP 5353 for <hostname>.local) may be blocked. Add 'tcp dport { 80, 443, 8101-8108, 21, 50100-50119, 2222, 2049 } accept' and 'udp dport { 69, 5353 } accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
 elif [ -z "$FW_DONE" ] && command -v iptables >/dev/null &&
    iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT (DROP|REJECT)'; then
-    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (plus 8101-8108 for device web pages, and UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443,8101:8108,21,50100:50119,2222,2049 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
+    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (plus 8101-8108 for device web pages, UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share, and UDP 5353 for <hostname>.local) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443,8101:8108,21,50100:50119,2222,2049 -j ACCEPT; iptables -I INPUT -p udp -m multiport --dports 69,5353 -j ACCEPT (and save them the way your system saves rules)"
 fi
 [ -n "$FW_NOTE" ] && echo "  warning: $FW_NOTE"
 
@@ -430,6 +437,16 @@ systemctl enable --now webconsole-auth.socket
 systemctl enable --now webconsole-users.socket
 systemctl enable --now webconsole
 systemctl restart webconsole
+# <hostname>.local: announce the box and the page, and follow hostname changes
+if [ -d /etc/avahi ] && systemctl cat avahi-daemon.service >/dev/null 2>&1; then
+    mkdir -p /etc/avahi/services
+    install -m 0644 "$SRC/deploy/avahi/webconsole.service" /etc/avahi/services/webconsole.service
+    install -m 0644 "$SRC/deploy/systemd/webconsole-avahi.path" /etc/systemd/system/webconsole-avahi.path
+    install -m 0644 "$SRC/deploy/systemd/webconsole-avahi.service" /etc/systemd/system/webconsole-avahi.service
+    systemctl daemon-reload
+    systemctl enable --now avahi-daemon 2>/dev/null || true
+    systemctl enable --now webconsole-avahi.path 2>/dev/null || true
+fi
 # The NFS server only runs while the file share's NFS serving is on. Stop the
 # one Debian's package just started, unless the box exports something itself.
 if [ "${NFS_NEW:-}" = 1 ] && ! grep -qE '^[[:space:]]*/' /etc/exports 2>/dev/null; then

@@ -25,6 +25,13 @@ INSTALLED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 LOG_FILE = "/var/log/webconsole/system.log"
 
 
+
+def mdns_name():
+    """<hostname>.local while avahi-daemon runs (so the name answers), else None."""
+    if not os.path.exists("/run/avahi-daemon/pid"):
+        return None
+    return os.uname().nodename.split(".")[0] + ".local"
+
 async def _run(*argv, timeout=15):
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -137,4 +144,5 @@ async def status(log_lines=300):
         "booted": time.time() - uptime if uptime else None,
         "reboot_required": reboot_needed,
         "hostname": os.uname().nodename,
+        "mdns_name": mdns_name(),
     }

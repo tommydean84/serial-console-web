@@ -1,0 +1,6 @@
+[Unit]
+Description=Re-announce <hostname>.local after a hostname change (webconsole)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl try-restart avahi-daemon.service

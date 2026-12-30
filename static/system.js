@@ -27,7 +27,7 @@
   function setMsg(t, err) { $("msg").textContent = t || ""; $("msg").className = err ? "error" : "hint"; }
 
   function render(d) {
-    $("host").textContent = d.hostname;
+    $("host").textContent = d.hostname + (d.mdns_name ? " (" + d.mdns_name + ")" : "");
     var parts = [fmtUptime(d.uptime)];
     if (d.reboot_required) parts.push("reboot required to finish updates");
     if (d.running.length) parts.push("running: " + d.running.map(function (a) { return LABEL[a] || a; }).join(", "));
