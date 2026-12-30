@@ -3,6 +3,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var MODE_LABEL = { "dhcp-server": "DHCP server", "static": "Static IP", "dhcp-client": "DHCP client", "off": "Off", "other": "Other (set up outside this page)" };
+  var MODE_ORDER = ["static", "dhcp-client", "dhcp-server", "off"]; // the order the Mode menus list them
   var scans = {};   // iface -> scan result
   var scanOn = false; // the Scanner page is enabled
   var notes = {};   // iface -> {text, ok}
@@ -55,7 +56,7 @@
   // The full settings form: a port's active connection (admins) or a saved connection.
   function fieldsHtml(p, opts) {
     p = p || { mode: "dhcp-client", addresses: "", gateway: "", dns: "", default_route: true, autoconnect: true, ipv6: "" };
-    var modes = opts.modes || ["dhcp-client", "static", "dhcp-server", "off"];
+    var modes = opts.modes || MODE_ORDER;
     var h = "";
     if (opts.profile) {
       var type = p.type || "ethernet";
@@ -144,8 +145,9 @@
   function portForm(i, prof, guardedPort) {
     var src = prof || i.saved;
     var p = src ? { mode: src.mode, addresses: src.addresses, gateway: src.gateway, dns: src.dns, default_route: src.default_route } : null;
-    var modes = guardedPort || i.wireless ? ["dhcp-client", "static", "off"] : ["dhcp-client", "static", "dhcp-server", "off"];
-    if (!p) p = { mode: guardedPort || i.wireless ? "dhcp-client" : (["dhcp-server", "static", "dhcp-client"].indexOf(i.mode) >= 0 ? i.mode : "dhcp-server"),
+    if (p && !prof && !src.autoconnect) p.mode = "off"; // turned off here: settings kept for when a mode is picked again
+    var modes = guardedPort || i.wireless ? ["static", "dhcp-client", "off"] : MODE_ORDER;
+    if (!p) p = { mode: guardedPort || i.wireless ? "dhcp-client" : (MODE_ORDER.indexOf(i.mode) >= 0 ? i.mode : "dhcp-server"),
       addresses: i.profile_addresses || "", gateway: "", dns: "", default_route: false };
     if (modes.indexOf(p.mode) < 0) p.mode = "dhcp-client";
     var why = guardedPort ? "People reach this box through this port, so a change that could cut them off undoes itself after 3 minutes unless someone presses Keep." :
@@ -248,8 +250,9 @@
     var guardedPort = !!(i.uplink || users.length || prot);
     var adminEdit = data.admin && nmcli && i.nm_managed !== false;
     if (prof) h += '<div class="port-sub">Connection: <b>' + esc(prof.name) + "</b> \u00b7 " + esc(profSummary(prof)) + "</div>";
-    else if (i.saved) h += '<div class="port-sub">Saved for this port: <b>' + esc(i.saved.name) + "</b> \u00b7 " + esc(profSummary(i.saved)) +
+    else if (i.saved && i.saved.autoconnect) h += '<div class="port-sub">Saved for this port: <b>' + esc(i.saved.name) + "</b> \u00b7 " + esc(profSummary(i.saved)) +
       ' <span class="muted">(' + (i.wireless ? "joins when the network is in range" : i.carrier ? "not active" : "starts when a cable is plugged in") + ")</span></div>";
+    else if (i.saved) h += '<div class="port-sub muted">Off. <b>' + esc(i.saved.name) + "</b> keeps its settings (" + esc(profSummary(i.saved)) + ") for when you pick a mode.</div>";
     // Only the ports people reach the box through hide their settings behind Edit.
     if (adminEdit && guardedPort && !editing[i.name]) {
       h += '<div class="form-row" style="margin-top:10px"><button type="button" class="secondary" data-act="edit"' + (busy[i.name] ? " disabled" : "") + ">Edit</button>" +
@@ -261,7 +264,7 @@
       var addr = i.profile_addresses || (mode === "dhcp-server" ? "192.168.100.1/24" : "");
       h += '<form class="form-row iface-form" style="margin-top:12px;align-items:flex-end">' +
         '<label>Mode <select name="mode">' +
-          ["static", "dhcp-client", "dhcp-server", "off"].map(function (m) {
+          MODE_ORDER.map(function (m) {
             return '<option value="' + m + '"' + (m === mode ? " selected" : "") + ">" + MODE_LABEL[m] + "</option>";
           }).join("") + "</select></label>" +
         '<label class="addr-field">This box\u2019s address on the port <input name="addresses" size="28" value="' + esc(addr) + '" placeholder="192.168.0.1/24"></label>' +

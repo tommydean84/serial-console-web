@@ -1004,7 +1004,7 @@ async def api_net(request):
         for i in d["interfaces"]:
             if not i.get("connection") and i.get("nm_managed") is not False:
                 sp = await nmprofiles.saved_for_port(i["name"], i.get("mac"))
-                if sp and sp["autoconnect"]:
+                if sp:
                     i["saved"] = sp
     d["pending"] = nmprofiles.GUARD.pending.view() if nmprofiles.GUARD.pending else None
     d["last_change"] = nmprofiles.GUARD.last
