@@ -382,8 +382,9 @@ google-chrome --user-data-dir=$HOME/.bmc-browser --proxy-server="socks5://localh
 ### Network Connections
 
 Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi, with the
-connection each one uses. Settings stay hidden until you press **Edit** on a port. For a
-spare port pick a mode and press **Apply**:
+connection each one uses. On a spare port pick a mode and press **Apply** (**Reset** puts
+the form back). The ports people reach the box through keep their settings behind an
+**Edit** button:
 
 | Mode | Use it when |
 |---|---|

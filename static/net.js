@@ -149,7 +149,7 @@
     return '<form class="form-row port-form" data-guarded="' + (guardedPort ? 1 : 0) + '" style="margin-top:12px;align-items:flex-end;flex-wrap:wrap">' +
       fieldsHtml(p, { modes: modes }) +
       '<button type="submit"' + (busy[i.name] ? " disabled" : "") + ">Apply</button>" +
-      '<button type="button" class="secondary" data-act="cancel-edit">Cancel</button>' +
+      '<button type="button" class="secondary" data-act="cancel-edit">' + (guardedPort ? "Cancel" : "Reset") + "</button>" +
       (!guardedPort ? '<button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" : "") + "</form>" +
       '<p class="hint">' + (src ? "Changes the connection <b>" + esc(src.name) + "</b>. " : "") + why + "</p>";
   }
@@ -245,7 +245,8 @@
     if (prof) h += '<div class="port-sub">Connection: <b>' + esc(prof.name) + "</b> \u00b7 " + esc(profSummary(prof)) + "</div>";
     else if (i.saved) h += '<div class="port-sub">Saved for this port: <b>' + esc(i.saved.name) + "</b> \u00b7 " + esc(profSummary(i.saved)) +
       ' <span class="muted">(' + (i.wireless ? "joins when the network is in range" : i.carrier ? "not active" : "starts when a cable is plugged in") + ")</span></div>";
-    if ((editable || adminEdit) && !editing[i.name]) {
+    // Only the ports people reach the box through hide their settings behind Edit.
+    if (adminEdit && guardedPort && !editing[i.name]) {
       h += '<div class="form-row" style="margin-top:10px"><button type="button" class="secondary" data-act="edit"' + (busy[i.name] ? " disabled" : "") + ">Edit</button>" +
         (editable ? ' <button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" : "") + "</div>";
     } else if (adminEdit) {
@@ -260,7 +261,7 @@
           }).join("") + "</select></label>" +
         '<label class="addr-field">This box\u2019s address on the port <input name="addresses" size="28" value="' + esc(addr) + '" placeholder="192.168.0.1/24"></label>' +
         '<button type="submit"' + (busy[i.name] ? " disabled" : "") + ">Apply</button>" +
-        '<button type="button" class="secondary" data-act="cancel-edit">Cancel</button>' +
+        '<button type="button" class="secondary" data-act="cancel-edit">Reset</button>' +
         '<button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" +
         "</form>";
     } else if (i.nm_managed === false) {
@@ -302,6 +303,14 @@
   }
 
   var data = null;
+  // A changed form on a port holds off the page's refresh until it's applied or reset.
+  function markEdited(f) {
+    var card = f.closest(".iface");
+    if (!card) return;
+    var mark = function () { editing[card.getAttribute("data-iface")] = true; };
+    f.addEventListener("change", mark);
+    f.addEventListener("input", mark);
+  }
   function render() {
     if (!data) return;
     if (!data.interfaces.length) {
@@ -318,6 +327,7 @@
         if (ev.target === f.mode && f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
         syncFields(f);
       });
+      markEdited(f);
       syncFields(f);
     });
     var nu = $("no-undo");
@@ -332,6 +342,7 @@
         if (f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
         sync();
       });
+      markEdited(f);
       sync();
     });
   }
