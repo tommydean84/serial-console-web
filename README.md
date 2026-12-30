@@ -73,6 +73,21 @@ cd serial-console-web
 sudo ./install.sh
 ```
 
+**On a box several admins share**, clone into a shared folder instead of your home
+folder, so updates from the System page don't depend on one person's account (or
+break if it's removed). The clone is then owned by root, and updates pull as root:
+
+```bash
+sudo git clone https://github.com/tommydean84/serial-console-web.git /opt/webconsole-srv
+cd /opt/webconsole-srv
+sudo ./install.sh
+```
+
+To update by hand later: `cd /opt/webconsole-srv && sudo git pull && sudo ./install.sh`.
+To move an existing install, clone as above and run `install.sh` from the new folder;
+it remembers the new location (in `/etc/webconsole/source.conf`), and the old clone
+can be deleted.
+
 Before changing anything, the installer checks the box and stops if something would
 clash: an unsupported system, another web server on ports 80/443, an existing lighttpd
 serving other sites, or a user already called `webconsole`. It moves the backend off
