@@ -318,7 +318,13 @@ Keys: `group`, `name`, `kind` (`ipmi`, `ssh`, `telnet`), `host`, `port`, `user`,
 A BMC on a spare port is usually unreachable from your laptop. **Web** on a saved IPMI
 connection or a scanner result, or **Web page through this box** on the Tools page,
 opens the device's own web page in a new tab at `https://<box>:8101/` (8101 to 8108,
-one port per device). It looks and works as if your laptop were plugged in next to the
+one port per device).
+
+**Web** picks the way by itself: a device on the LAN port's subnet, or on your laptop's
+own subnet, opens **directly** from your laptop (no extra certificate warning, and Java
+consoles work); anything else, mainly devices on spare ports, opens **through the box**.
+The **▾** next to it picks the other way when the guess is wrong, e.g. a routed BMC
+network your laptop can't reach. The Tools page always goes through the box. It looks and works as if your laptop were plugged in next to the
 device, including HTML5 virtual consoles, which run over WebSockets. Java and `.jnlp`
 consoles don't work this way.
 
@@ -406,7 +412,7 @@ about 10 seconds.
 
 Each host gets buttons for what answered: **SSH** (22, or 2200 for IBM), **Telnet**,
 **IPMI SOL** (they ask for a user name and open a terminal; the password is asked in
-the terminal), **Web** (opens the device's web page through the box, see above),
+the terminal), **Web** (opens the device's web page, directly or through the box, see above),
 **Save as connection** (opens the New connection form filled in) and **Re-check**, which
 probes just that host again. The web port numbers in the Open ports column do the same
 as **Web** for that port.

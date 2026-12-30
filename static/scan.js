@@ -70,7 +70,7 @@
     if (ports.indexOf(23) >= 0) b.push('<button data-do="telnet" class="secondary">Telnet</button>');
     if (udp.indexOf(623) >= 0) b.push('<button data-do="ipmi">IPMI SOL</button>');
     var web = [443, 8443, 80, 8080].filter(function (p) { return ports.indexOf(p) >= 0; })[0];
-    if (web && proxyOn) b.push('<button data-do="web" data-port="' + web + '" class="secondary" title="Open its web page through this box">Web</button>');
+    if (web && proxyOn) b.push(window.WCWebButton('data-port="' + web + '"'));
     else if (web) b.push('<a class="btn secondary" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, web)) +
       '" title="Opens from your computer, so it only works if your computer can reach this address">Web</a>');
     b.push('<button data-do="save" class="secondary" title="Open the New connection form filled in with this host">Save as connection</button>');
@@ -86,7 +86,7 @@
     var out = h.ports.map(function (p) {
       var label = p + (PORT_NAME[p] ? " " + PORT_NAME[p] : "");
       if ([80, 443, 8080, 8443].indexOf(p) >= 0) {
-        return proxyOn ? '<a class="badge port-badge" href="#" data-web="' + p + '" title="Open through this box">' + esc(label) + "</a>" :
+        return proxyOn ? '<a class="badge port-badge" href="#" data-web="' + p + '" title="Open this port (directly if your computer is on its network, otherwise through this box)">' + esc(label) + "</a>" :
           '<a class="badge port-badge" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, p)) + '" title="Opens from your computer">' + esc(label) + "</a>";
       }
       return '<span class="badge port-badge">' + esc(label) + "</span>";
@@ -178,10 +178,10 @@
     }).catch(function (e) { msg(e.message, true); });
   }
 
-  function openWeb(ip, port) {
+  function openWeb(ip, port, how) {
     var h = last && last.hosts ? last.hosts.filter(function (x) { return x.ip === ip; })[0] : null;
     window.WCOpenWeb(port === 443 || port === 8443 ? "https" : "http", ip, port,
-                     (h && (h.hostname || h.netbios)) || ip);
+                     (h && (h.hostname || h.netbios)) || ip, how || "auto");
   }
   $("results").addEventListener("click", function (ev) {
     var a = ev.target.closest("a[data-web]");
@@ -190,8 +190,13 @@
       openWeb(a.closest("[data-ip]").getAttribute("data-ip"), +a.getAttribute("data-web"));
       return;
     }
-    var wb = ev.target.closest('button[data-do="web"]');
-    if (wb) { openWeb(wb.closest("[data-ip]").getAttribute("data-ip"), +wb.getAttribute("data-port")); return; }
+    var wb = ev.target.closest("button[data-web-how]");
+    if (wb) {
+      var menu = wb.closest("details");
+      if (menu) menu.open = false;
+      openWeb(wb.closest("[data-ip]").getAttribute("data-ip"), +wb.getAttribute("data-port"), wb.getAttribute("data-web-how"));
+      return;
+    }
     var b = ev.target.closest("button[data-do]");
     if (!b) return;
     var ip = b.closest("tr").getAttribute("data-ip");

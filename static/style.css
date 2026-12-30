@@ -273,3 +273,7 @@ pre.tool-out { background: #0b0e14; border: 1px solid var(--line); border-radius
 .ar-table td:nth-child(3), .ar-table td:nth-child(4) { text-align: center; width: 70px; }
 .ar-table td:nth-child(5) { width: 40px; }
 .web-table code { margin-left: 6px; }
+.web-split { display: inline-flex; }
+.web-split > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.web-split .web-menu > summary { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 6px; padding-right: 6px; }
+.web-menu .menu { min-width: 240px; }

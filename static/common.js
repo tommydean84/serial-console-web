@@ -38,27 +38,51 @@
         nav.insertBefore(a, nav.firstChild);
       }).catch(function () {});
   });
-  // Open a device's web page through this box (a web page slot on its own
-  // port). The tab is opened first, so popup blockers allow it.
-  window.WCOpenWeb = function (scheme, host, port, label) {
+  // Open a device's web page. how: "proxy" (through this box, on one of its
+  // web page ports), "direct" (from this computer), or "auto": direct when the
+  // device is on the LAN or this computer's subnet, else through the box.
+  // The tab is opened first, so popup blockers allow it.
+  function directUrl(scheme, host, port) {
+    var def = scheme === "https" ? 443 : 80;
+    return scheme + "://" + (host.indexOf(":") >= 0 ? "[" + host + "]" : host) + (port && +port !== def ? ":" + port : "") + "/";
+  }
+  window.WCOpenWeb = function (scheme, host, port, label, how) {
     var w = window.open("about:blank", "_blank");
     if (w) { try { w.opener = null; w.document.title = "Opening " + host + "\u2026"; } catch (e) {} }
-    return realFetch("api/webproxy", {
-      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scheme: scheme, host: host, port: port, label: label || "" })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) {
-        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
-        return d.slot;
+    var go = function (url) { if (w) w.location.href = url; else window.open(url, "_blank", "noopener"); };
+    var decide = how === "auto" ?
+      realFetch("api/webproxy/route?host=" + encodeURIComponent(host), { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : { direct: false }; })
+        .then(function (d) { return d.direct ? "direct" : "proxy"; }, function () { return "proxy"; }) :
+      Promise.resolve(how === "direct" ? "direct" : "proxy");
+    return decide.then(function (way) {
+      if (way === "direct") { go(directUrl(scheme, host, port)); return { direct: true }; }
+      return realFetch("api/webproxy", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheme: scheme, host: host, port: port, label: label || "" })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+          return d.slot;
+        });
+      }).then(function (slot) {
+        go("https://" + location.hostname + ":" + slot.port + "/");
+        return slot;
       });
-    }).then(function (slot) {
-      var url = "https://" + location.hostname + ":" + slot.port + "/";
-      if (w) w.location.href = url; else window.open(url, "_blank", "noopener");
-      return slot;
     }).catch(function (e) {
       if (w) w.close();
       alert("Couldn't open " + host + ": " + e.message);
     });
+  };
+  // "Web" plus a small menu to pick the other way. data-* on the button and
+  // menu items: data-web-how="auto|direct|proxy".
+  window.WCWebButton = function (extraAttrs, title) {
+    return '<span class="web-split"><button class="secondary" data-web-how="auto" ' + (extraAttrs || "") +
+      ' title="' + (title || "Opens directly if your computer is on the device\u2019s network (the LAN), otherwise through this box") + '">Web</button>' +
+      '<details class="power-menu web-menu"><summary class="btn secondary" title="Choose how to open it">\u25be</summary><div class="menu">' +
+      '<button class="secondary" data-web-how="direct" ' + (extraAttrs || "") + '>Open directly from this computer</button>' +
+      '<button class="secondary" data-web-how="proxy" ' + (extraAttrs || "") + '>Open through this box</button>' +
+      "</div></details></span>";
   };
   document.addEventListener("click", function (ev) {
     var a = ev.target.closest && ev.target.closest("[data-logout]");

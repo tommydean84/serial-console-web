@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import collections
 import datetime
+import ipaddress
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import time
 import urllib.parse
 
@@ -1477,6 +1479,35 @@ async def api_webproxy(request):
     return web.json_response({"slots": wp.list(), "error": wp.error, "idle_minutes": webproxy.IDLE // 60})
 
 
+async def api_webproxy_route(request):
+    """Should the browser open this device directly, or through the box?
+    Directly when the device is on the uplink (LAN) port's subnet or on the
+    browser's own subnet; through the box for spare ports and anything else."""
+    cfg = request.app["hub"].cfg
+    host = request.query.get("host", "")
+    _, client_ip = client_identity(request, cfg)
+    try:
+        infos = await asyncio.get_event_loop().getaddrinfo(host, None, family=socket.AF_INET)
+        ip = ipaddress.ip_address(infos[0][4][0])
+    except (socket.gaierror, ValueError, IndexError, UnicodeError):
+        return web.json_response({"direct": False, "why": "doesn't resolve on this box"})
+    try:
+        client = ipaddress.ip_address((client_ip or "").split("%")[0])
+    except ValueError:
+        client = None
+    ups = set(await netctl.uplinks())
+    for sn in await scanner.subnets(cfg.net_ifaces):
+        net = ipaddress.ip_network(sn["subnet"])
+        if ip not in net:
+            continue
+        if client is not None and client in net:
+            return web.json_response({"direct": True, "why": "your computer is on the same subnet"})
+        if sn["iface"] in ups:
+            return web.json_response({"direct": True, "why": "it's on the LAN (%s)" % sn["iface"]})
+        return web.json_response({"direct": False, "why": "it's on spare port %s" % sn["iface"]})
+    return web.json_response({"direct": False, "why": "no port of this box is on its subnet"})
+
+
 async def api_webproxy_open(request):
     wp = _webproxy(request)
     data = await _body(request)
@@ -1864,6 +1895,7 @@ def make_app(cfg=None):
     r.add_post("/api/tools/{tool:ping|traceroute}", api_tool_run)
     r.add_get("/api/webproxy", api_webproxy)
     r.add_post("/api/webproxy", api_webproxy_open)
+    r.add_get("/api/webproxy/route", api_webproxy_route)
     r.add_delete("/api/webproxy/{n}", api_webproxy_close)
     r.add_get("/api/share", api_share)
     r.add_post("/api/share/settings", api_share_settings)

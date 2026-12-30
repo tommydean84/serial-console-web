@@ -104,7 +104,7 @@
         actions += '<button data-act="open"' + off + '>' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
       }
       if (t.kind === "ipmi" && meta.webproxy) {
-        actions += '<button data-act="web" class="secondary"' + off + ' title="Open the BMC\u2019s web page through this box">Web</button>';
+        actions += window.WCWebButton('data-act="web"' + off);
       }
       if (t.kind === "ipmi") {
         actions += off ? '<button class="secondary"' + off + '>Power</button>' :
@@ -187,7 +187,7 @@
     if (menu) menu.open = false;
     if (act === "open") openTerminal(t.id, "control");
     else if (act === "view") openTerminal(t.id, "view");
-    else if (act === "web") window.WCOpenWeb("https", t.host, 443, t.name);
+    else if (act === "web") window.WCOpenWeb("https", t.host, 443, t.name, b.getAttribute("data-web-how") || "auto");
     else if (act === "takeover") {
       if (ev.target.closest("[data-ask]") || confirm("Take control of " + t.name + "? The current user becomes read-only.")) openTerminal(t.id, "takeover");
     } else if (act === "power") {
