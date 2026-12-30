@@ -311,6 +311,34 @@
     f.addEventListener("change", mark);
     f.addEventListener("input", mark);
   }
+  // What's typed in open forms survives a redraw (the page refreshes every few seconds).
+  function formKey(f) {
+    var card = f.closest(".iface");
+    if (card) return editing[card.getAttribute("data-iface")] ? "port:" + card.getAttribute("data-iface") : null;
+    return f.classList.contains("profile-form") ? "prof:" + f.getAttribute("data-uuid") : null;
+  }
+  function keepForms() {
+    var out = {};
+    Array.prototype.forEach.call(document.querySelectorAll("#ifaces form"), function (f) {
+      var k = formKey(f);
+      if (!k) return;
+      out[k] = Array.prototype.map.call(f.elements, function (el) {
+        return [el.name, el.type === "checkbox" ? el.checked : el.value];
+      }).filter(function (x) { return x[0]; });
+    });
+    return out;
+  }
+  function restoreForms(kept) {
+    Array.prototype.forEach.call(document.querySelectorAll("#ifaces form"), function (f) {
+      var vals = kept[formKey(f)];
+      if (!vals) return;
+      vals.forEach(function (x) {
+        var el = f.elements.namedItem(x[0]);
+        if (!el || el.type === "password" && !x[1]) return;
+        if (el.type === "checkbox") el.checked = x[1]; else el.value = x[1];
+      });
+    });
+  }
   function render() {
     if (!data) return;
     if (!data.interfaces.length) {
@@ -321,7 +349,9 @@
     var mdns = data.mdns_name ? '<p class="hint" style="margin:0 0 6px">On a new network, open <b>https://' + esc(data.mdns_name) + '/</b> from a computer on the same network to find this box without knowing its address (where the network allows mDNS).</p>' : "";
     var moving = data.admin && nmcli ? '<section class="panel">' + mdns + '<label class="tb-check" title="For when you are about to take the box to another network">' +
       '<input type="checkbox" id="no-undo"' + (noUndo ? " checked" : "") + "> <b>Moving the box:</b> apply the next change for good, even if it cuts this page off (no 3-minute undo)</label></section>" : "";
+    var kept = keepForms();
     $("ifaces").innerHTML = pre + moving + data.interfaces.map(card).join("") + profilesPanel();
+    restoreForms(kept);
     Array.prototype.forEach.call(document.querySelectorAll(".port-form, .profile-form"), function (f) {
       f.addEventListener("change", function (ev) {
         if (ev.target === f.mode && f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
@@ -351,9 +381,10 @@
     return api("GET", "api/net").then(function (d) {
       data = d;
       nmcli = d.nmcli;
+      // Redraw unless someone is typing in a form or has a menu open; open
+      // forms keep what's in them (keepForms).
       var typing = document.activeElement && document.activeElement.closest && document.activeElement.closest("form");
-      var open = Object.keys(editing).some(function (k) { return editing[k]; }) || profEdit;
-      if (!typing && !open && !document.querySelector("#ifaces details[open]")) render();
+      if (!typing && !document.querySelector("#ifaces details[open]")) render();
     }).catch(function (e) {
       $("ifaces").innerHTML = '<section class="panel"><p class="error">' + esc(e.message) + "</p></section>";
     });

@@ -1160,6 +1160,14 @@ async def api_net_port(request):
 
     async def apply():
         created = []
+        if f["mode"] == "off" and not uuid:
+            # Not active (no cable, or off already): keep the saved settings,
+            # just stop them starting by themselves.
+            if saved:
+                await nmprofiles._nm("connection", "modify", saved["uuid"], "connection.autoconnect", "no")
+            await nmprofiles.disconnect(dev)
+            return "%s is off.%s" % (dev, " %s stays saved but won't start by itself; Saved connections > Use "
+                                          "starts it." % saved["name"] if saved else ""), created
         u = uuid or (saved and saved["uuid"])
         if u:
             await nmprofiles._nm("connection", "modify", u, *nmprofiles.nm_args(f))
@@ -1172,7 +1180,7 @@ async def api_net_port(request):
             created.append(u)
             request["net_created"] = created
         if f["mode"] == "off":
-            await nmprofiles._nm("device", "disconnect", dev)
+            await nmprofiles.disconnect(dev)
             return "%s is off." % dev, created
         name = saved["name"] if saved and not uuid else None
         if not uuid:
@@ -1322,7 +1330,7 @@ async def api_net_profile_action(request):
         async def apply():
             # disconnect, not "connection down": that would let another saved
             # connection start on the port by itself
-            await nmprofiles._nm("device", "disconnect", dev)
+            await nmprofiles.disconnect(dev)
             return "%s is off (%s was disconnected)." % (dev, cur["name"]), []
         return await _guarded(request, dev, None, apply, "%s turned off on %s" % (cur["name"], dev))
     return _json_error("unknown action", 404)

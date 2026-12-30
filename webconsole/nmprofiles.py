@@ -78,6 +78,13 @@ async def _nm(*args, timeout=30):
     return out
 
 
+async def disconnect(dev):
+    """Take dev down. A port that isn't active (no cable, or off already) is fine."""
+    rc, out, err = await run("nmcli", "device", "disconnect", dev)
+    if rc != 0 and "not active" not in (err + out).lower():
+        raise NetError((err or out).strip() or "couldn't turn %s off" % dev)
+
+
 def have_nm():
     return bool(shutil.which("nmcli"))
 
