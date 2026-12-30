@@ -391,7 +391,7 @@ the form back). The ports people reach the box through keep their settings behin
 | Static IP | The BMC has a fixed address, e.g. `192.168.0.1/24` for an iDRAC at 192.168.0.120 |
 | DHCP client | The port connects to a device that already has a DHCP server |
 | DHCP server | The BMC is set to DHCP. The port gets 192.168.100.1/24 and leases are listed |
-| Off | Disconnect the port |
+| Off | Disconnect the port. Its connection keeps its settings but stops starting by itself; pick a mode again to bring it back |
 
 Safeguards, so the page can't cut anyone off or disturb the LAN:
 

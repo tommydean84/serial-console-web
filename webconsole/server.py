@@ -1160,14 +1160,22 @@ async def api_net_port(request):
 
     async def apply():
         created = []
-        if f["mode"] == "off" and not uuid:
-            # Not active (no cable, or off already): keep the saved settings,
-            # just stop them starting by themselves.
-            if saved:
-                await nmprofiles._nm("connection", "modify", saved["uuid"], "connection.autoconnect", "no")
+        if f["mode"] == "off":
+            # Keep the connection's settings; just take the port down and stop
+            # the connection starting by itself. Picking a mode again (or
+            # Saved connections > Use) brings it back.
+            target = uuid or (saved and saved["uuid"])
+            tname = (saved["name"] if saved and not uuid else None)
+            if target:
+                await nmprofiles._nm("connection", "modify", target, "connection.autoconnect", "no")
+                if not tname:
+                    try:
+                        tname = nmprofiles._profile_view(await nmprofiles._show(target))["name"]
+                    except netctl.NetError:
+                        tname = None
             await nmprofiles.disconnect(dev)
-            return "%s is off.%s" % (dev, " %s stays saved but won't start by itself; Saved connections > Use "
-                                          "starts it." % saved["name"] if saved else ""), created
+            return "%s is off.%s" % (dev, " %s keeps its settings but won't start by itself; pick a mode here or "
+                                          "use Saved connections > Use to bring it back." % tname if tname else ""), created
         u = uuid or (saved and saved["uuid"])
         if u:
             await nmprofiles._nm("connection", "modify", u, *nmprofiles.nm_args(f))
@@ -1179,9 +1187,6 @@ async def api_net_port(request):
             u = m.group(1) if m else name
             created.append(u)
             request["net_created"] = created
-        if f["mode"] == "off":
-            await nmprofiles.disconnect(dev)
-            return "%s is off." % dev, created
         name = saved["name"] if saved and not uuid else None
         if not uuid:
             # A port turned off by hand stays blocked from connecting by

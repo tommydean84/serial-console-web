@@ -277,6 +277,11 @@ def clean_fields(data, ifaces):
 
 def nm_args(f):
     """nmcli setting/value pairs for clean_fields() output."""
+    if f["mode"] == "off":
+        # IPv4 off (NetworkManager wants no addresses or gateway with it);
+        # DNS and the default-route flag are left as they were.
+        return ["ipv4.method", "disabled", "ipv4.addresses", "", "ipv4.gateway", "", "connection.autoconnect", "yes" if f["autoconnect"] else "no"] + \
+            (["ipv6.method", f["ipv6"]] if f.get("ipv6") else [])
     a = ["ipv4.method", MODES[f["mode"]],
          "ipv4.addresses", ",".join(f["addresses"]),
          "ipv4.gateway", f["gateway"],
