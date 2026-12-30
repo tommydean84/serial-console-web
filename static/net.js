@@ -6,6 +6,7 @@
   var scans = {};   // iface -> scan result
   var notes = {};   // iface -> {text, ok}
   var busy = {};
+  var proxyOn = false;
   var nmcli = true;
 
   function esc(s) {
@@ -30,7 +31,8 @@
       "</td><td class=\"row-actions\">" +
       '<a class="btn ' + (isBmc ? "" : "secondary") + '" href="./#new=ipmi:' + encodeURIComponent(ip) + '">Add IPMI</a> ' +
       '<a class="btn secondary" href="./#new=ssh:' + encodeURIComponent(ip) + '">SSH</a> ' +
-      '<a class="btn secondary" href="https://' + esc(ip) + '/" target="_blank" rel="noopener" title="Only works if your browser can reach this subnet (see README: SSH SOCKS proxy)">Web UI</a>' +
+      (proxyOn && window.WCWebButton ? window.WCWebButton('data-ip="' + esc(ip) + '"') :
+        '<a class="btn secondary" href="https://' + esc(ip) + '/" target="_blank" rel="noopener" title="Opens from your computer, so it only works if your computer can reach this address">Web</a>') +
       "</td></tr>";
   }
 
@@ -117,7 +119,8 @@
     return api("GET", "api/net").then(function (d) {
       data = d;
       nmcli = d.nmcli;
-      if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest(".iface-form")) render();
+      var editing = document.activeElement && document.activeElement.closest && document.activeElement.closest(".iface-form");
+      if (!editing && !document.querySelector("#ifaces details[open]")) render();
     }).catch(function (e) {
       $("ifaces").innerHTML = '<section class="panel"><p class="error">' + esc(e.message) + "</p></section>";
     });
@@ -139,6 +142,13 @@
     }).then(function () { busy[name] = false; return load(); });
   });
   $("ifaces").addEventListener("click", function (ev) {
+    var w = ev.target.closest("button[data-web-how]");
+    if (w) {
+      var menu = w.closest("details");
+      if (menu) menu.open = false;
+      window.WCOpenWeb("https", w.getAttribute("data-ip"), 443, "", w.getAttribute("data-web-how"));
+      return;
+    }
     var b = ev.target.closest("button[data-act=scan]");
     if (!b) return;
     var name = b.closest(".iface").getAttribute("data-iface");
@@ -156,6 +166,7 @@
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
+    if (m.webproxy && !proxyOn) { proxyOn = true; if (data) render(); }
   });
   load();
   setInterval(function () { if (!document.hidden && !Object.keys(busy).some(function (k) { return busy[k]; })) load(); }, 5000);
