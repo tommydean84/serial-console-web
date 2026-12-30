@@ -226,7 +226,7 @@
   }
 
   // The box's public SSH keys, to add to a device's authorized_keys.
-  $("show-sshkey").addEventListener("click", function (ev) {
+  if ($("show-sshkey")) $("show-sshkey").addEventListener("click", function (ev) {
     ev.preventDefault();
     var box = $("sshkey-box");
     if (!box.hidden) { box.hidden = true; return; }
@@ -240,7 +240,7 @@
         }).join("");
     }).catch(function (e) { box.innerHTML = '<span class="error">' + esc(e.message) + "</span>"; });
   });
-  $("sshkey-box").addEventListener("click", function (ev) {
+  if ($("sshkey-box")) $("sshkey-box").addEventListener("click", function (ev) {
     var b = ev.target.closest("button[data-copy]");
     if (!b) return;
     var text = b.getAttribute("data-copy");
@@ -268,13 +268,13 @@
       form.port.value = t.port !== DEFAULT_PORT[t.kind] ? t.port : "";
       form.ignore_hostkey.checked = !!t.ignore_hostkey;
       form.legacy.checked = !!t.legacy;
-      form.use_key.checked = !!t.use_key;
+      if (form.use_key) form.use_key.checked = !!t.use_key;
       form.password.placeholder = t.has_password ? "(saved; leave empty to keep)" : "ask each time";
     } else {
       form.password.placeholder = "ask each time";
     }
-    fillJump(t);
-    $("sshkey-box").hidden = true;
+    if (form.jump) fillJump(t);
+    if ($("sshkey-box")) $("sshkey-box").hidden = true;
     syncKind();
     $("preset-row").hidden = !!t || !presets.length;
     form.querySelector('[data-act="connect"]').hidden = !!t;
@@ -290,8 +290,8 @@
     });
     d.ignore_hostkey = form.ignore_hostkey.checked;
     d.legacy = form.legacy.checked;
-    d.use_key = form.use_key.checked;
-    d.jump = d.kind === "ssh" ? form.jump.value : "";
+    d.use_key = !!(form.use_key && form.use_key.checked);
+    d.jump = d.kind === "ssh" && form.jump ? form.jump.value : "";
     return d;
   }
 
@@ -348,7 +348,7 @@
     form.notes.value = p.notes || "";
     form.ignore_hostkey.checked = !!p.ignore_hostkey;
     form.legacy.checked = !!p.legacy;
-    form.use_key.checked = !!p.use_key;
+    if (form.use_key) form.use_key.checked = !!p.use_key;
     syncKind();
     growNotes();
     (p.host ? form.password : form.host).focus();
@@ -369,33 +369,35 @@
     if (!m) return null;
     return { user: m[1] || "", host: m[2].replace(/^\[|\]$/g, ""), port: m[3] || "" };
   }
-  $("quick-form").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var f = this, kind = f.kind.value, msg = $("quick-msg");
-    msg.textContent = "";
-    var a = parseQuick(f.addr.value);
-    if (!a) { msg.textContent = "Type host, user@host or user@host:port"; return; }
-    if (!a.user && kind !== "telnet") {
-      var u = prompt((kind === "ipmi" ? "BMC user" : "User") + " for " + a.host + ":", kind === "ipmi" ? "ADMIN" : "");
-      if (!u) return;
-      a.user = u.trim();
-    }
-    api("POST", "api/connect", { kind: kind, host: a.host, port: a.port, user: a.user }).then(function (r) {
-      var addr = (a.user ? a.user + "@" : "") + a.host + (a.port ? ":" + a.port : "");
-      var list = quickRecent().filter(function (x) { return !(x.addr === addr && x.kind === kind); });
-      list.unshift({ addr: addr, kind: kind });
-      try { localStorage.setItem(QUICK, JSON.stringify(list.slice(0, 10))); localStorage.setItem(QUICK + ".kind", kind); } catch (e) {}
-      fillRecent();
-      openTerminal(r.target.id, "control");
-    }).catch(function (e) { msg.textContent = e.message; });
-  });
-  $("quick-form").addr.addEventListener("input", function () {
-    // picking a recent entry also picks its type
-    var v = this.value, hit = quickRecent().filter(function (x) { return x.addr === v; })[0];
-    if (hit) $("quick-form").kind.value = hit.kind;
-  });
-  try { if (localStorage.getItem(QUICK + ".kind")) $("quick-form").kind.value = localStorage.getItem(QUICK + ".kind"); } catch (e) {}
-  fillRecent();
+  if ($("quick-form")) {
+    $("quick-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var f = this, kind = f.kind.value, msg = $("quick-msg");
+      msg.textContent = "";
+      var a = parseQuick(f.addr.value);
+      if (!a) { msg.textContent = "Type host, user@host or user@host:port"; return; }
+      if (!a.user && kind !== "telnet") {
+        var u = prompt((kind === "ipmi" ? "BMC user" : "User") + " for " + a.host + ":", kind === "ipmi" ? "ADMIN" : "");
+        if (!u) return;
+        a.user = u.trim();
+      }
+      api("POST", "api/connect", { kind: kind, host: a.host, port: a.port, user: a.user }).then(function (r) {
+        var addr = (a.user ? a.user + "@" : "") + a.host + (a.port ? ":" + a.port : "");
+        var list = quickRecent().filter(function (x) { return !(x.addr === addr && x.kind === kind); });
+        list.unshift({ addr: addr, kind: kind });
+        try { localStorage.setItem(QUICK, JSON.stringify(list.slice(0, 10))); localStorage.setItem(QUICK + ".kind", kind); } catch (e) {}
+        fillRecent();
+        openTerminal(r.target.id, "control");
+      }).catch(function (e) { msg.textContent = e.message; });
+    });
+    $("quick-form").addr.addEventListener("input", function () {
+      // picking a recent entry also picks its type
+      var v = this.value, hit = quickRecent().filter(function (x) { return x.addr === v; })[0];
+      if (hit) $("quick-form").kind.value = hit.kind;
+    });
+    try { if (localStorage.getItem(QUICK + ".kind")) $("quick-form").kind.value = localStorage.getItem(QUICK + ".kind"); } catch (e) {}
+    fillRecent();
+  }
 
   window.WCTargets = {
     start: function () {
