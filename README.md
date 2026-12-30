@@ -66,7 +66,10 @@ your laptop.
 * **NetworkManager**, only for the Network Connections page. It's standard on AlmaLinux,
   Raspberry Pi OS and Debian desktop installs. On a minimal Debian install run
   `sudo apt install network-manager` first; ports listed in `/etc/network/interfaces`
-  stay as they are and the others become available to the page. On Ubuntu Server, also
+  stay as they are and the others become available to the page. To let NetworkManager
+  manage every port (the uplink and Wi-Fi too), see
+  [Debian: hand all ports to NetworkManager](#debian-hand-all-ports-to-networkmanager).
+  On Ubuntu Server, also
   set `renderer: NetworkManager` in `/etc/netplan/*.yaml` and run `sudo netplan apply`.
   Install it before webconsole, or re-run `install.sh` afterwards.
 * **Hardware:** USB serial adapters (FTDI-based ones handle BREAK best) and, for BMCs,
@@ -474,6 +477,30 @@ Settings are tied to the adapter's MAC address, not the port name, so they stay 
 USB Ethernet adapter whichever USB port it's in, and two adapters can't swap settings
 if their names (`eth1`, `eth2`) change after a reboot. Each one is an nmcli profile
 named `webconsole-<MAC>`.
+
+#### Debian: hand all ports to NetworkManager
+
+A minimal Debian install configures its ports with ifupdown in `/etc/network/interfaces`,
+and NetworkManager leaves those alone. To let the page manage them all, with a screen
+and keyboard on the box (not over the network you're changing):
+
+```
+sudo apt install network-manager
+sudo cp -p /etc/network/interfaces /etc/network/interfaces.bak
+printf 'auto lo\niface lo inet loopback\nsource /etc/network/interfaces.d/*\n' | sudo tee /etc/network/interfaces
+sudo reboot
+```
+
+* Keep that three-line file rather than deleting it: without one, `networking.service`
+  fails at every boot (harmless, but it shows up in `systemctl --failed`). Also check
+  `/etc/network/interfaces.d/` for leftover port entries.
+* Reboot instead of restarting services, so the old `dhclient` / `wpa_supplicant` that
+  ifupdown started don't keep running alongside NetworkManager.
+* Wired ports get NetworkManager's automatic *Wired connection* (DHCP). Wi-Fi needs a
+  NetworkManager connection of its own: `sudo nmcli device wifi connect <SSID> --ask`,
+  `nmtui`, or **Saved connections** on the page once you can reach it.
+* If the installer set up Wi-Fi, the backup holds its password in plain text; keep it
+  readable by root only (`cp -p` keeps that) or delete it once everything works.
 
 **dnsmasq:** DHCP server mode is NetworkManager's "shared" mode, which starts its own
 private dnsmasq on that one port. The installer adds the dnsmasq program for this
