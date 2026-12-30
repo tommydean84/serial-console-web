@@ -431,6 +431,9 @@
     panes.forEach(function (p) { p.restartLog(); });
   });
   $("clear-all").addEventListener("click", function () { panes.forEach(function (p) { p.term.clear(); }); });
+  $("clear-lognames").addEventListener("click", function () {
+    Array.prototype.forEach.call(document.querySelectorAll(".pane-logname"), function (i) { if (i.wcClearName) i.wcClearName(); });
+  });
   $("save-all").addEventListener("click", function () {
     panes.forEach(function (p, i) { setTimeout(function () { p.saveLog(); }, i * 300); });
   });

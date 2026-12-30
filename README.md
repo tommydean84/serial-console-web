@@ -208,7 +208,8 @@ side. Each pane has a **Sync** box:
   a time. **Upload script** and **Snippets** work the same way.
 
 Each pane has its own log name, **Save log**, **Restart log**, **Clear** and **Find**; the toolbar
-has **Save all logs**, **Restart all logs** and **Clear all**. BREAK is always per pane.
+has **Save all logs**, **Restart all logs**, **Clear all** and **Clear log names**
+(empties every pane's log name and forgets it). BREAK is always per pane.
 The **×** on a pane closes just that console (releasing control of it) and the others
 take its space.
 

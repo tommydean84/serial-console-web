@@ -82,7 +82,9 @@
     x.title = "Clear the log name (Esc in the box does the same)";
     wrap.appendChild(x);
     function sync() { x.hidden = !input.value; }
-    function clear() { input.value = ""; storeName(id, ""); sync(); input.focus(); }
+    function forget() { input.value = ""; storeName(id, ""); sync(); }
+    function clear() { forget(); input.focus(); }
+    input.wcClearName = forget;
     x.addEventListener("click", clear);
     input.addEventListener("input", sync);
     input.addEventListener("keydown", function (e) { if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); clear(); } });
