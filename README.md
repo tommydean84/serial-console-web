@@ -78,12 +78,12 @@ folder, so updates from the System page don't depend on one person's account (or
 break if it's removed). The clone is then owned by root, and updates pull as root:
 
 ```bash
-sudo git clone https://github.com/tommydean84/serial-console-web.git /opt/webconsole-srv
-cd /opt/webconsole-srv
+sudo git clone https://github.com/tommydean84/serial-console-web.git /opt/webconsole-src
+cd /opt/webconsole-src
 sudo ./install.sh
 ```
 
-To update by hand later: `cd /opt/webconsole-srv && sudo git pull && sudo ./install.sh`.
+To update by hand later: `cd /opt/webconsole-src && sudo git pull && sudo ./install.sh`.
 To move an existing install, clone as above and run `install.sh` from the new folder;
 it remembers the new location (in `/etc/webconsole/source.conf`), and the old clone
 can be deleted.
