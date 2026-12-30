@@ -12,6 +12,10 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  // Date and time, e.g. "Dec 30, 2026, 4:41:58 PM" in the browser's own format.
+  function stamp(t) {
+    return new Date(t * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
   function api(method, path, body) {
     return fetch(path, {
       method: method, credentials: "same-origin",
@@ -73,7 +77,7 @@
     if (web && proxyOn) b.push(window.WCWebButton('data-port="' + web + '"'));
     else if (web) b.push('<a class="btn secondary" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, web)) +
       '" title="Opens from your computer, so it only works if your computer can reach this address">Web</a>');
-    b.push('<button data-do="save" class="secondary" title="Open the New connection form filled in with this host">Save as connection</button>');
+    b.push('<button data-do="save" class="secondary" title="Open the New connection form filled in with this host">Save\u2026</button>');
     b.push('<button data-do="recheck" class="secondary" title="Probe this host again"' + (rechecking[h.ip] ? " disabled" : "") + ">" +
       (rechecking[h.ip] ? "Checking\u2026" : "Re-check") + "</button>");
     return b.join(" ");
@@ -103,15 +107,15 @@
     $("results-panel").hidden = false;
     var running = s.state === "running";
     $("results-sub").textContent = s.cidr + " \u00b7 " + (running ? "scanning" : s.state) + " \u00b7 " + s.hosts.length + " host" +
-      (s.hosts.length === 1 ? "" : "s") + " \u00b7 by " + s.user + " at " + new Date(s.started * 1000).toLocaleTimeString();
+      (s.hosts.length === 1 ? "" : "s") + " \u00b7 by " + s.user + " at " + stamp(s.started);
     if (!s.hosts.length) {
       $("results").innerHTML = '<p class="muted">' + (running ? "Nothing yet\u2026" : "Nothing answered. Check the cable, the port's mode and address on the Network Connections page, or the subnet.") + "</p>";
     } else {
       $("results").innerHTML = '<table class="hosts scan-table"><thead><tr><th>Address</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>NetBIOS</th><th>Open ports</th><th></th></tr></thead><tbody>' +
         s.hosts.map(function (h) {
           return '<tr data-ip="' + esc(h.ip) + '"><td><code>' + esc(h.ip) + "</code>" +
-            (h.noanswer ? '<br><span class="error">no answer at ' + esc(new Date(h.noanswer * 1000).toLocaleTimeString()) + "</span>" :
-              h.rechecked ? '<br><span class="muted">checked ' + esc(new Date(h.rechecked * 1000).toLocaleTimeString()) + "</span>" : "") +
+            (h.noanswer ? '<br><span class="error">no answer at ' + esc(stamp(h.noanswer)) + "</span>" :
+              h.rechecked ? '<br><span class="muted">checked ' + esc(stamp(h.rechecked)) + "</span>" : "") +
             "</td><td><code>" + esc(h.mac) + "</code></td><td>" + esc(h.vendor) + "</td><td>" + esc(h.hostname) + "</td><td>" +
             esc(h.netbios) + "</td><td>" + portBadges(h) + '</td><td class="row-actions">' + (running ? "" : actions(h)) + "</td></tr>";
         }).join("") + "</tbody></table>";

@@ -164,10 +164,6 @@
     meta = m;
     $("hostname").textContent = "on " + m.hostname;
     window.WC = { meta: m, selected: selected, updateMulti: updateMulti, esc: esc, ago: ago, mayForce: mayForce };
-    if (m.net) $("net-link").hidden = false;
-    if (m.system) $("system-link").hidden = false;
-    if (m.share) $("share-link").hidden = false;
-    if (m.scan) $("scan-link").hidden = false;
     if (m.auth_mode === "pam") $("logout-link").hidden = false;
     $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     if (m.targets && window.WCTargets) window.WCTargets.start();

@@ -87,6 +87,23 @@ fi
 if have ufw && ufw show added 2>/dev/null | grep -q "^ufw allow 8101:8108/tcp comment 'webconsole'\$"; then
     ufw delete allow 8101:8108/tcp >/dev/null
 fi
+# file share FTP / SFTP / NFS ports
+for port in 21/tcp 50100-50119/tcp 2222/tcp 2049/tcp; do
+    if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1 &&
+       firewall-cmd -q --permanent --query-port=$port 2>/dev/null; then
+        firewall-cmd -q --permanent --remove-port=$port
+        FW_RELOAD=1
+    fi
+    uport=${port/-/:}
+    if have ufw && ufw show added 2>/dev/null | grep -q "^ufw allow $uport comment 'webconsole'\$"; then
+        ufw delete allow "$uport" >/dev/null
+    fi
+done
+[ -n "${FW_RELOAD:-}" ] && firewall-cmd -q --reload
+# a file share NFS export still in place (it would be gone after a reboot anyway)
+if have exportfs; then
+    exportfs -u "*:/var/lib/webconsole/share" 2>/dev/null || true
+fi
 rm -f /etc/sysctl.d/60-webconsole-ping.conf
 
 # ---------------------------------------------------------------- spare Ethernet ports

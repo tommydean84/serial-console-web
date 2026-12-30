@@ -138,6 +138,11 @@ if command -v apt-get >/dev/null; then
     apt-get install -y -q ieee-data || true
     # ping and traceroute for the Tools page
     apt-get install -y -q iputils-ping traceroute || true
+    # NFS for the file share. The package starts its server; it is stopped
+    # again below and only runs while NFS serving is on in the page.
+    if ! dpkg -s nfs-kernel-server >/dev/null 2>&1; then
+        apt-get install -y -q nfs-kernel-server && NFS_NEW=1 || true
+    fi
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
     if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
@@ -161,6 +166,8 @@ elif command -v dnf >/dev/null; then
     dnf install -y lrzsz || true
     dnf install -y hwdata || true
     dnf install -y iputils traceroute || true
+    # NFS for the file share (only runs while NFS serving is on in the page)
+    dnf install -y nfs-utils || true
     # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
     # does not enable the standalone dnsmasq service.
     if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi
@@ -223,6 +230,10 @@ if ! "$PREFIX/venv/bin/python" -m pip install -q --upgrade --prefer-binary -r "$
         exit 1
     fi
 fi
+# SFTP/SCP for the file share. Optional: without it the page says SFTP isn't
+# available and everything else works.
+"$PREFIX/venv/bin/python" -m pip install -q --upgrade --prefer-binary asyncssh || \
+    echo "  warning: pip could not install asyncssh, so the file share can't offer SFTP/SCP."
 chown -R root:root "$PREFIX"
 chmod -R a+rX "$PREFIX"
 # Root-owned helpers: update/reboot/shutdown runner (started via systemd).
@@ -367,6 +378,10 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
     # TFTP for the file share. Only answered while serving is turned on in the
     # page; replies come from port 69 itself, so no conntrack helper is needed.
     firewall-cmd -q --permanent --add-port=69/udp
+    # FTP (21 plus its passive data ports), SFTP/SCP (2222) and NFSv4 (2049)
+    # for the file share; also only answered while serving is on.
+    firewall-cmd -q --permanent --add-port=21/tcp --add-port=50100-50119/tcp \
+        --add-port=2222/tcp --add-port=2049/tcp
     # Device web pages through the box, one HTTPS port per slot
     firewall-cmd -q --permanent --add-port=8101-8108/tcp
     firewall-cmd -q --reload
@@ -378,16 +393,20 @@ if command -v ufw >/dev/null; then
     ufw allow 80/tcp comment webconsole >/dev/null
     ufw allow 443/tcp comment webconsole >/dev/null
     ufw allow 69/udp comment webconsole >/dev/null
+    ufw allow 21/tcp comment webconsole >/dev/null
+    ufw allow 50100:50119/tcp comment webconsole >/dev/null
+    ufw allow 2222/tcp comment webconsole >/dev/null
+    ufw allow 2049/tcp comment webconsole >/dev/null
     ufw allow 8101:8108/tcp comment webconsole >/dev/null
     ufw status 2>/dev/null | grep -q '^Status: active' && FW_DONE=ufw
 fi
 FW_NOTE=
 if [ -z "$FW_DONE" ] && command -v nft >/dev/null &&
    nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop|hook input .*policy reject'; then
-    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (plus 8101-8108 for device web pages and UDP 69 for the file share's TFTP) may be blocked. Add 'tcp dport { 80, 443, 8101-8108 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
+    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (plus 8101-8108 for device web pages, and UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share) may be blocked. Add 'tcp dport { 80, 443, 8101-8108, 21, 50100-50119, 2222, 2049 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
 elif [ -z "$FW_DONE" ] && command -v iptables >/dev/null &&
    iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT (DROP|REJECT)'; then
-    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (plus 8101-8108 for device web pages and UDP 69 for TFTP) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443,8101:8108 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
+    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (plus 8101-8108 for device web pages, and UDP 69 and TCP 21, 50100-50119, 2222 and 2049 for the file share) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443,8101:8108,21,50100:50119,2222,2049 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
 fi
 [ -n "$FW_NOTE" ] && echo "  warning: $FW_NOTE"
 
@@ -411,6 +430,11 @@ systemctl enable --now webconsole-auth.socket
 systemctl enable --now webconsole-users.socket
 systemctl enable --now webconsole
 systemctl restart webconsole
+# The NFS server only runs while the file share's NFS serving is on. Stop the
+# one Debian's package just started, unless the box exports something itself.
+if [ "${NFS_NEW:-}" = 1 ] && ! grep -qE '^[[:space:]]*/' /etc/exports 2>/dev/null; then
+    systemctl disable --now nfs-server 2>/dev/null || systemctl disable --now nfs-kernel-server 2>/dev/null || true
+fi
 systemctl enable lighttpd
 systemctl reset-failed lighttpd 2>/dev/null || true
 if ! systemctl restart lighttpd; then

@@ -28,7 +28,23 @@
     if (!nav || /login\.html$/.test(location.pathname)) return;
     realFetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
-        if (!m || !m.app_update || document.getElementById("update-notice")) return;
+        if (!m) return;
+        // The same page links on every page, in the same order.
+        var here = location.pathname.replace(/^.*\//, "");
+        var who = document.getElementById("who");
+        [["net.html", "Network Connections", m.net], ["scan.html", "Scanner", m.scan],
+         ["share.html", "File share", m.share], ["tools.html", "Tools", true],
+         ["system.html", "System", m.system]].forEach(function (l) {
+          if (!l[2] || nav.querySelector('a.page-link[href="' + l[0] + '"]')) return;
+          var a = document.createElement("a");
+          a.href = l[0];
+          a.className = "page-link";
+          a.textContent = l[1];
+          if (here === l[0]) a.setAttribute("aria-current", "page");
+          nav.insertBefore(a, who && who.parentNode === nav ? who : nav.firstChild);
+          nav.insertBefore(document.createTextNode(" "), a.nextSibling);
+        });
+        if (!m.app_update || document.getElementById("update-notice")) return;
         var a = document.createElement("a");
         a.id = "update-notice";
         a.href = "system.html";

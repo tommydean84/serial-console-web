@@ -69,7 +69,24 @@
     input.value = loadName(id);
     input.placeholder = "Log name (optional)";
     input.title = "Name for Save log; .log is added for you. Leave empty for " + shortId(id) + "-<date>-<time>.log. Remembered for this port.";
-    input.addEventListener("change", function () { storeName(id, input.value.trim()); });
+    input.addEventListener("change", function () { storeName(id, input.value.trim()); sync(); });
+    // A small x inside the box empties it and forgets the saved name.
+    var wrap = document.createElement("span");
+    wrap.className = "logname-wrap";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "logname-clear";
+    x.textContent = "\u00d7";
+    x.title = "Clear the log name (Esc in the box does the same)";
+    wrap.appendChild(x);
+    function sync() { x.hidden = !input.value; }
+    function clear() { input.value = ""; storeName(id, ""); sync(); input.focus(); }
+    x.addEventListener("click", clear);
+    input.addEventListener("input", sync);
+    input.addEventListener("keydown", function (e) { if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); clear(); } });
+    sync();
   }
 
   function download(name, text) {

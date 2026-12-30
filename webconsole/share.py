@@ -51,19 +51,38 @@ def safe_name(name):
     return clean_name(name or "file")
 
 
+PROTOCOLS = ("tftp", "http", "ftp", "sftp", "nfs")
+DEFAULT_PROTOCOLS = {"tftp": True, "http": True, "ftp": True, "sftp": True, "nfs": False}
+
+
 class Share(object):
-    def __init__(self, folder, state_file):
+    """The share folder and its servers. Serving is always off when the
+    service starts (so after a reboot), and turns itself off when the person
+    who turned it on logs out or their login times out."""
+
+    def __init__(self, folder, state_file, cfg=None):
         self.dir = folder
         self.state_file = state_file
+        self.cfg = cfg
         os.makedirs(folder, mode=0o750, exist_ok=True)
-        self.state = {"serving": False, "until": 0, "allow_write": False}
+        self.state = {"serving": False, "allow_write": False, "protocols": dict(DEFAULT_PROTOCOLS)}
         try:
             with open(state_file) as f:
-                self.state.update(json.load(f))
-        except (OSError, ValueError):
+                saved = json.load(f)
+            self.state["allow_write"] = bool(saved.get("allow_write"))
+            for k, v in (saved.get("protocols") or {}).items():
+                if k in PROTOCOLS:
+                    self.state["protocols"][k] = bool(v)
+        except (OSError, ValueError, AttributeError):
             pass
+        self.state["serving"] = False      # off by default after every start
+        self.owner = None                  # {"user", "ip", "token", "since"} of whoever turned it on
+        self.sessions = None               # auth.Sessions, to notice logouts
         self.tftp = None
-        self.tftp_error = None
+        self.ftp = None
+        self.sftp = None
+        self.nfs = None                    # "ro" / "rw" while exported
+        self.errors = {}
         self.transfers = []   # newest first, at most 30
         for n in os.listdir(folder):
             if n.endswith(".part"):
@@ -71,6 +90,10 @@ class Share(object):
                     os.unlink(os.path.join(folder, n))
                 except OSError:
                     pass
+        try:
+            self.save_state()
+        except OSError:
+            pass
 
     def path(self, name):
         return os.path.join(self.dir, clean_name(name))
@@ -99,48 +122,180 @@ class Share(object):
     def save_state(self):
         tmp = self.state_file + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(self.state, f)
+            json.dump({"allow_write": self.state["allow_write"], "protocols": self.state["protocols"]}, f)
         os.replace(tmp, self.state_file)
 
-    def serving(self):
-        s = self.state
-        if s.get("serving") and s.get("until") and time.time() > s["until"]:
+    def serving(self, proto=None):
+        if not self.state.get("serving"):
             return False
-        return bool(s.get("serving"))
+        return True if proto is None else bool(self.state["protocols"].get(proto))
 
     def note(self, t):
         self.transfers.insert(0, t)
         del self.transfers[30:]
 
+    def begin(self, info):
+        info.setdefault("bytes", 0)
+        info.update(started=time.time(), state="running")
+        self.note(info)
+        return info
+
+    def end(self, info, error=None):
+        info.update(state=("failed: " + error) if error else "done", ended=time.time())
+
+    def _cfg(self, name, default):
+        return getattr(self.cfg, name, default) if self.cfg is not None else default
+
     # ---------------------------------------------------------------- serving on/off
-    async def apply(self, host="0.0.0.0", port=69):
-        """Start or stop the TFTP server to match the saved state."""
-        want = self.serving()
+    def turn_on(self, user=None, ip=None, token=None):
+        self.state["serving"] = True
+        self.owner = {"user": user, "ip": ip, "token": token, "since": time.time()}
+
+    def turn_off(self):
+        self.state["serving"] = False
+        self.owner = None
+
+    async def apply(self):
+        """Start or stop each server to match the state."""
+        await self._apply_tftp()
+        await self._apply_ftp()
+        await self._apply_sftp()
+        await self._apply_nfs()
+
+    async def _apply_tftp(self, host="0.0.0.0"):
+        port = self._cfg("tftp_port", 69)
+        want = self.serving("tftp")
         if want and self.tftp is None:
             loop = asyncio.get_event_loop()
             try:
                 _, proto = await loop.create_datagram_endpoint(
                     lambda: TFTPServer(self), local_addr=(host, port))
             except OSError as e:
-                self.tftp_error = "Can't listen on UDP port %d: %s" % (port, e.strerror or e)
-                log.warning("tftp: %s", self.tftp_error)
+                self.errors["tftp"] = "Can't listen on UDP port %d: %s" % (port, e.strerror or e)
+                log.warning("tftp: %s", self.errors["tftp"])
                 return
             self.tftp = proto
-            self.tftp_error = None
+            self.errors.pop("tftp", None)
             log.info("tftp server on (UDP %d)", port)
         elif not want and self.tftp is not None:
             self.tftp.close()
             self.tftp = None
             log.info("tftp server off")
 
+    async def _apply_ftp(self):
+        from . import ftpserver
+        want = self.serving("ftp")
+        if want and self.ftp is None:
+            port = self._cfg("ftp_port", 21)
+            srv = ftpserver.FTPServer(self, port, self._cfg("ftp_pasv_ports", (50100, 50119)))
+            try:
+                await srv.start()
+            except OSError as e:
+                self.errors["ftp"] = "Can't listen on TCP port %d: %s" % (port, e.strerror or e)
+                log.warning("ftp: %s", self.errors["ftp"])
+                return
+            self.ftp = srv
+            self.errors.pop("ftp", None)
+        elif not want and self.ftp is not None:
+            srv, self.ftp = self.ftp, None
+            await srv.stop()
+
+    async def _apply_sftp(self):
+        from . import sshshare
+        want = self.serving("sftp")
+        if want and self.sftp is None:
+            if not sshshare.AVAILABLE:
+                self.errors["sftp"] = "SFTP needs the asyncssh Python package; rerun install.sh to add it"
+                return
+            port = self._cfg("sftp_port", 2222)
+            srv = sshshare.SFTPShareServer(self, port, os.path.join(os.path.dirname(self.state_file), "share-ssh"))
+            try:
+                await srv.start()
+            except (OSError, Exception) as e:
+                self.errors["sftp"] = "Can't start SFTP on TCP port %d: %s" % (port, getattr(e, "strerror", None) or e)
+                log.warning("sftp: %s", self.errors["sftp"])
+                return
+            self.sftp = srv
+            self.errors.pop("sftp", None)
+        elif not want and self.sftp is not None:
+            srv, self.sftp = self.sftp, None
+            await srv.stop()
+
+    async def _apply_nfs(self):
+        want = ("rw" if self.state.get("allow_write") else "ro") if self.serving("nfs") else None
+        current = nfs_exported(self.dir)
+        if want == current:
+            self.nfs = current
+            if want:
+                self.errors.pop("nfs", None)
+            return
+        if want is None and current is None:
+            return
+        ok, msg = await nfs_set(want or "off")
+        self.nfs = nfs_exported(self.dir)
+        if want and self.nfs != want:
+            self.errors["nfs"] = msg or "NFS didn't start"
+        elif ok:
+            self.errors.pop("nfs", None)
+        log.info("nfs export %s: %s", want or "off", msg if not ok else "ok")
+
+    def status(self):
+        s = {"tftp": self.tftp is not None, "http": self.serving("http"), "ftp": self.ftp is not None,
+             "sftp": self.sftp is not None, "nfs": self.nfs}
+        return s
+
     async def watch(self):
-        """Turn serving off when its time is up."""
+        """Turn serving off when whoever turned it on is no longer logged in."""
         while True:
-            await asyncio.sleep(15)
-            if self.tftp is not None and not self.serving():
-                self.state["serving"] = False
-                self.save_state()
-                await self.apply()
+            await asyncio.sleep(5)
+            await self.check_owner()
+
+    async def check_owner(self):
+        o = self.owner
+        if not self.serving() or not o or not o.get("token") or self.sessions is None:
+            return
+        if self.sessions.get(o["token"], touch=False) is None:
+            log.warning("file serving turned off: %s logged out or their login timed out", o.get("user"))
+            self.turn_off()
+            await self.apply()
+
+
+# ---------------------------------------------------------------- NFS (kernel server, via the root helper)
+ETAB = "/var/lib/nfs/etab"
+
+
+def nfs_installed():
+    return any(os.path.exists(p) for p in ("/usr/sbin/exportfs", "/sbin/exportfs"))
+
+
+def nfs_exported(folder):
+    """"ro" / "rw" if folder is exported to everyone right now, else None."""
+    try:
+        with open(ETAB) as f:
+            for line in f:
+                path, _, rest = line.strip().partition("\t")
+                if path == folder and rest.startswith("*("):
+                    return "rw" if "(rw," in rest or rest.startswith("*(rw") else "ro"
+    except OSError:
+        pass
+    return None
+
+
+async def nfs_set(mode):
+    """Export the share read-only / read-write, or stop exporting it. Runs
+    webconsole-system@nfs-<mode>.service (root), allowed by the polkit rule."""
+    if mode != "off" and not nfs_installed():
+        return False, "The NFS server isn't installed (nfs-utils or nfs-kernel-server); rerun install.sh"
+    from . import system
+    rc, out = await system._run("systemctl", "start", "--no-ask-password",
+                                system.unit("nfs-" + mode), timeout=90)
+    if rc != 0:
+        if "authentication" in out.lower() or "access denied" in out.lower() or "interactive" in out.lower():
+            out = "the polkit rule for the NFS actions is missing; rerun install.sh"
+        else:
+            out = (out or "failed") + " (details in /var/log/webconsole/system.log)"
+        return False, out
+    return True, ""
 
 
 class Transfer(object):

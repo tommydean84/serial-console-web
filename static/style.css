@@ -93,7 +93,8 @@ body.broadcasting #toolbar { box-shadow: inset 0 -2px 0 var(--red); }
 
 /* ---------- network consoles ---------- */
 a { color: var(--accent); }
-body.index nav.who { display: flex; gap: 16px; align-items: center; }
+nav.who { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+nav.who a[aria-current="page"] { color: var(--text); font-weight: 600; text-decoration: none; }
 .panel h2 .muted { font-weight: normal; font-size: 13px; margin-left: 6px; }
 .target-form { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 8px 0 14px; background: #151a22; }
 .target-form .form-row { margin-bottom: 10px; }
@@ -136,7 +137,12 @@ pre.syslog { background: #0b0e14; border: 1px solid var(--line); border-radius: 
 
 /* ---------- log name, scripts ---------- */
 #toolbar input.logname { font-size: 13px; padding: 4px 8px; width: 13em; }
-.pane-head input.logname { font-size: 12px; padding: 2px 6px; flex: 0 1 12em; min-width: 5em; }
+.pane-head .logname-wrap { flex: 0 1 12em; min-width: 5em; }
+.pane-head input.logname { font-size: 12px; padding: 2px 18px 2px 6px; width: 100%; box-sizing: border-box; }
+.logname-wrap { position: relative; display: inline-flex; align-items: center; }
+#toolbar input.logname { padding-right: 22px; }
+.logname-clear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); background: none; border: 0; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; cursor: pointer; }
+.logname-clear:hover { color: var(--text); }
 .pane-title { min-width: 0; flex: 0 1 auto; }
 .tb-note { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #sendbar .tb-note { align-self: center; }
@@ -200,6 +206,12 @@ a.reach-icon:hover { background: #1c2330; }
 .xfer-menu label { display: flex; flex-direction: column; gap: 3px; }
 .xfer-menu .hint { margin: 2px 0; font-size: 12px; }
 .share-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.share-protocols { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.share-protocols .tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.share-protocols .ok { color: var(--green); font-size: 12px; }
+.share-protocols .error, .share-protocols .muted { font-size: 12px; }
+ul.share-how { margin: 6px 0 0; padding-left: 18px; }
+ul.share-how li { margin: 3px 0; }
 .share-drop.drop { outline: 2px dashed #4c8bf5; outline-offset: 4px; }
 .xfer-menu { left: 0; right: auto; }
 .share-controls .tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }

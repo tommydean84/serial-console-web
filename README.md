@@ -30,8 +30,8 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **Network scanner:** find devices on a subnet, with their open ports, MAC vendor,
   host and NetBIOS names, and buttons to connect
 * **Tools page:** ping, traceroute and "is this TCP port open?" from the box
-* **File share for firmware and configs:** a built-in TFTP server and plain-HTTP
-  downloads for devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
+* **File share for firmware and configs:** TFTP, HTTP, FTP, SFTP/SCP and NFS for
+  devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
   shut down
 
@@ -89,8 +89,8 @@ The installer sets up lighttpd with a self-signed certificate, the app in
 and on AlmaLinux the SELinux rules. Re-run it to upgrade; your settings and certificate
 are kept.
 
-Firewall: ports 80 and 443 (plus 8101-8108 for device web pages and UDP 69 for TFTP)
-are opened in **firewalld** or **UFW**, whichever is installed
+Firewall: ports 80 and 443 (plus 8101-8108 for device web pages, and for the file
+share UDP 69 and TCP 21, 50100-50119, 2222 and 2049) are opened in **firewalld** or **UFW**, whichever is installed
 (UFW rules are added even while it's off, tagged `webconsole`). A hand-written
 **nftables** or iptables ruleset is left alone; if it drops incoming traffic the
 installer prints the rule to add. Debian's stock nftables setup blocks nothing.
@@ -147,6 +147,8 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
+| `WEBCONSOLE_FTP_PORT` / `WEBCONSOLE_FTP_PASV_PORTS` | `21` / `50100-50119` | TCP port of the file share's FTP server, and its passive data ports |
+| `WEBCONSOLE_SFTP_PORT` | `2222` | TCP port of the file share's SFTP/SCP server (the box's own sshd keeps 22) |
 | `WEBCONSOLE_ENABLE_WEBPROXY` | `yes` | Turn off device web pages through the box |
 | `WEBCONSOLE_WEBPROXY_SLOTS` / `_PORT` / `_BACKEND_PORT` | `8` / `8101` / `18101` | How many web page ports, the first one lighttpd serves, and the first backend port. Change the lighttpd config to match |
 
@@ -164,7 +166,8 @@ under each port on the page; no restart needed.
 
 * **Save log** downloads everything the tab received since it opened. Type a name in
   the "Log name (optional)" box first if you like; `.log` is added, and the name is
-  remembered per port. **Restart log** drops what's been captured so far, so the next
+  remembered per port in your browser; the **×** in the box (or Esc) clears it.
+  **Restart log** drops what's been captured so far, so the next
   **Save log** only has output from that point on (a dim "log restarted" line marks the
   spot on screen). **Clear screen** only clears the screen, not the log. The box's own
   session logs in `/var/log/webconsole` aren't affected by either.
@@ -413,7 +416,7 @@ about 10 seconds.
 Each host gets buttons for what answered: **SSH** (22, or 2200 for IBM), **Telnet**,
 **IPMI SOL** (they ask for a user name and open a terminal; the password is asked in
 the terminal), **Web** (opens the device's web page, directly or through the box, see above),
-**Save as connection** (opens the New connection form filled in) and **Re-check**, which
+**Save...** (opens the New connection form filled in) and **Re-check**, which
 probes just that host again. The web port numbers in the Open ports column do the same
 as **Web** for that port.
 
@@ -451,20 +454,34 @@ The **File share** page (header link) keeps firmware images and config files on 
 Upload them from your laptop with **Upload files…** or by dragging them onto the list.
 File names keep letters, digits and `. _ - + @`; anything else becomes `_`.
 
-**Serving to devices.** Press **Turn on for** 1 hour, 4 hours, 1 day or until turned off.
-While it's on:
+**Serving to devices.** Tick the ways devices may use (TFTP, HTTP, FTP, SFTP / SCP,
+NFS) and press **Turn on**. Serving is always off after the box starts, and turns
+itself off when the person who turned it on logs out or their login times out. While
+it's on:
 
 * **TFTP** answers on UDP 69: `copy tftp://<box>/<file> flash:`. Large files work (block
   number rollover, `blksize` and `tsize` are supported).
 * **HTTP** serves `http://<box>/dl/<file>` without a login or HTTPS, for devices that
   can't handle a self-signed certificate: `copy http://<box>/dl/<file> flash:`.
-* Tick **Let devices upload files** to accept TFTP uploads such as
+* **FTP** on TCP 21 takes any user name and password: `copy ftp://anonymous:x@<box>/<file> flash:`.
+  Passive mode uses TCP 50100-50119; active mode (PORT) works too. No TLS.
+* **SFTP / SCP** is a small SSH server of its own on TCP 2222 (the box's sshd keeps
+  port 22 and its real accounts). Any user name and password log in and only see the
+  share: `scp -P 2222 any@<box>:<file> .`. Old SCP clients and old key exchanges,
+  ciphers and `ssh-rsa` host keys are accepted. Needs the `asyncssh` Python package,
+  which install.sh adds.
+* **NFS** exports the share folder (`mount -t nfs <box>:/var/lib/webconsole/share /mnt`),
+  read-only unless device uploads are on, with every client mapped to the webconsole
+  user. It uses the system's NFS server (nfs-utils / nfs-kernel-server, installed but
+  only running while NFS serving is on). The firewall opens NFSv4 (TCP 2049); NFSv3
+  clients also need rpcbind and mountd.
+* Tick **Let devices upload files** to accept uploads such as
   `copy running-config tftp://<box>/sw1.cfg`. Uploads only create new files; a name
-  that exists already is refused.
+  that exists already is refused, and devices can't delete or rename files.
 
-The page lists the box's addresses (use the one on the device's network), has buttons
-that copy each file's TFTP and HTTP address, and shows recent transfers with progress.
-Serving is off by default and turns itself off when its time is up.
+The page lists the box's addresses (use the one on the device's network), shows how
+each way is doing, has buttons that copy each file's TFTP, HTTP and FTP address, and
+shows recent transfers with progress.
 
 **Over the serial line.** On a serial terminal, **Transfer** sends a file from the share
 to the device, or receives one into the share, with XMODEM (128-byte, CRC), XMODEM-1K,
@@ -534,9 +551,11 @@ any console server.
   Every request on those ports needs a webconsole login. The box doesn't check device
   certificates.
 * While file serving is on, anyone who can reach the box can download the share's files
-  by TFTP or HTTP (and upload new ones by TFTP if that's ticked), with no login. Keep
-  secrets out of the share and turn serving off when you're done. The service gets
-  `CAP_NET_BIND_SERVICE` only to listen on UDP 69.
+  by TFTP, HTTP, FTP, SFTP/SCP or NFS (and upload new ones if that's ticked), with no
+  real login: FTP and SFTP take any user name and password. Keep secrets out of the
+  share; serving turns off when you log out. The service gets `CAP_NET_BIND_SERVICE`
+  only to listen on UDP 69 and TCP 21. NFS is exported by the root helper
+  (`webconsole-system@nfs-ro`, `nfs-rw`, `nfs-off`), which polkit lets the service start.
 * The SSH file browser reuses a terminal's login through a private socket in
   `/var/lib/webconsole/mux` with a random name per terminal, and only the person in
   control of that terminal can use it. Uploads, downloads, saves, renames and deletes
@@ -559,7 +578,7 @@ any console server.
 | Right password refused | Locked after failed tries: `faillock --user <name> --reset` |
 | System buttons refused | polkit rule missing; rerun `install.sh`, then `systemctl restart polkit` |
 | Network Connections page is read-only | NetworkManager isn't installed |
-| Device gets a TFTP timeout | Serving is off on the File share page, the device uses an address on another network, or a firewall blocks UDP 69 (install.sh opens it in firewalld and UFW) |
+| Device gets a TFTP timeout | Serving is off on the File share page (it turns off when whoever turned it on logs out), the device uses an address on another network, or a firewall blocks UDP 69 (install.sh opens it in firewalld and UFW) |
 | Transfer says `sx` isn't installed | Run `install.sh` again (it adds `lrzsz`) |
 | Device web page: "This site can't be reached" on :8101 | A firewall between you and the box blocks 8101-8108, or on AlmaLinux SELinux needs `semanage` (install `policycoreutils-python-utils`, rerun `install.sh`) |
 | Device web page shows "The device didn't answer" | The box can't reach it: check with **Is a TCP port open?** on the Tools page |

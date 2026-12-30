@@ -24,6 +24,7 @@ class Sessions(object):
         self.idle = idle_seconds
         self.items = {}  # token -> dict(user, admin, ip, created, seen)
         self.failures = {}  # ip -> [count, first_time]
+        self.on_drop = []   # callbacks(token, session) after a logout
 
     def create(self, user, admin, ip):
         token = secrets.token_urlsafe(32)
@@ -44,7 +45,13 @@ class Sessions(object):
         return s
 
     def drop(self, token):
-        self.items.pop(token or "", None)
+        s = self.items.pop(token or "", None)
+        if s:
+            for cb in self.on_drop:
+                try:
+                    cb(token, s)
+                except Exception:
+                    pass
 
     # crude per-IP brake on password guessing, on top of the helper's delay
     def blocked(self, ip):

@@ -2,7 +2,8 @@
 # Runs as root from webconsole-system@<action>.service, started by the web
 # console for administrators. Actions: check update update-reboot
 # update-poweroff reboot poweroff (the OS), app-check app-update (webconsole
-# itself, from the git clone it was installed from).
+# itself, from the git clone it was installed from), nfs-ro nfs-rw nfs-off
+# (export the file share folder over NFS, or stop).
 # Output goes to /var/log/webconsole/system.log.
 #
 # Everything is inside main(), so bash has read the whole script before it
@@ -136,8 +137,51 @@ app_update() {
     write_state 0 "$(remote_version)" ""
 }
 
+# ------------------------------------------------------------- NFS for the file share
+# Exported with exportfs only (never /etc/exports), so it is gone after a
+# reboot. Every client is mapped to the webconsole user (all_squash).
+share_dir() {
+    local d
+    d=$(sed -n 's/^WEBCONSOLE_SHARE_DIR=//p' /etc/webconsole/webconsole.env 2>/dev/null | tail -1 | tr -d "\"'")
+    if [ -z "$d" ]; then
+        d=$(sed -n 's/^WEBCONSOLE_STATE_DIR=//p' /etc/webconsole/webconsole.env 2>/dev/null | tail -1 | tr -d "\"'")
+        d=${d:-/var/lib/webconsole}/share
+    fi
+    echo "$d"
+}
+
+nfs_export() {
+    local mode=$1 dir uid gid
+    dir=$(share_dir)
+    command -v exportfs >/dev/null || { echo "exportfs not found: install nfs-utils (AlmaLinux) or nfs-kernel-server (Debian)"; return 3; }
+    [ -d "$dir" ] || { echo "$dir doesn't exist"; return 1; }
+    uid=$(id -u webconsole) gid=$(id -g webconsole)
+    systemctl start nfs-server || return 1
+    exportfs -u "*:$dir" 2>/dev/null
+    exportfs -o "$mode,all_squash,anonuid=$uid,anongid=$gid,insecure,no_subtree_check,sync" "*:$dir" || return 1
+    echo "Exported $dir over NFS ($mode)"
+}
+
+nfs_unexport() {
+    local dir
+    dir=$(share_dir)
+    command -v exportfs >/dev/null || return 0
+    exportfs -u "*:$dir" 2>/dev/null
+    # Stop the NFS server again unless something else is exported.
+    if [ -z "$(exportfs -s 2>/dev/null)" ]; then
+        systemctl stop nfs-server 2>/dev/null
+    fi
+    echo "Stopped exporting $dir over NFS"
+}
+
 main() {
 case "$action" in
+    nfs-ro|nfs-rw)
+        stamp "File share NFS on (${action#nfs-})"
+        nfs_export "${action#nfs-}" ;;
+    nfs-off)
+        stamp "File share NFS off"
+        nfs_unexport ;;
     check)
         stamp "Checking for updates"
         check_updates; rc=$?

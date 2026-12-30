@@ -17,14 +17,16 @@
   <section class="panel">
     <h2>Serve files to devices</h2>
     <p class="hint" style="margin-top:0">
-      Firmware and config files for devices. Upload them here, then a device can fetch them by TFTP or HTTP while
-      serving is on, or a serial terminal can send them with XMODEM, YMODEM or ZMODEM (<b>Transfer</b> on the terminal).
+      Firmware and config files for devices. Upload them here, then a device can fetch them while serving is on,
+      or a serial terminal can send them with XMODEM, YMODEM or ZMODEM (<b>Transfer</b> on the terminal).
+      Serving turns itself off when the person who turned it on logs out, and is always off after the box restarts.
     </p>
     <div id="serve-state"></div>
+    <div class="form-row share-protocols" id="protocols"></div>
     <div class="form-row share-controls">
       <span id="serve-buttons"></span>
-      <label class="tb-check" title="Devices can upload new files, e.g. copy running-config tftp: (files that exist already can't be overwritten)">
-        <input type="checkbox" id="allow-write"> Let devices upload files (TFTP)</label>
+      <label class="tb-check" title="Devices can upload new files, e.g. copy running-config tftp: (files that exist already can't be replaced or deleted)">
+        <input type="checkbox" id="allow-write"> Let devices upload files</label>
     </div>
     <div id="serve-how" class="hint"></div>
   </section>

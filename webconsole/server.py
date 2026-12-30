@@ -92,6 +92,10 @@ class Config(object):
         self.enable_scan = env_bool("WEBCONSOLE_ENABLE_SCAN", True)
         self.share_dir = os.environ.get("WEBCONSOLE_SHARE_DIR", "") or os.path.join(self.state_dir, "share")
         self.tftp_port = int(os.environ.get("WEBCONSOLE_TFTP_PORT", "69"))
+        self.ftp_port = int(os.environ.get("WEBCONSOLE_FTP_PORT", "21"))
+        pasv = (os.environ.get("WEBCONSOLE_FTP_PASV_PORTS", "") or "50100-50119").replace(":", "-").split("-")
+        self.ftp_pasv_ports = (int(pasv[0]), int(pasv[-1]))
+        self.sftp_port = int(os.environ.get("WEBCONSOLE_SFTP_PORT", "2222"))
         # Device web pages through the box: lighttpd serves HTTPS on
         # WEBPROXY_PORT.. (one port per slot) and passes them to the backend
         # on WEBPROXY_BACKEND_PORT.. (see the lighttpd config).
@@ -635,7 +639,7 @@ class Hub(object):
         self.share = None
         if cfg.enable_share:
             try:
-                self.share = share.Share(cfg.share_dir, os.path.join(cfg.state_dir, "share.json"))
+                self.share = share.Share(cfg.share_dir, os.path.join(cfg.state_dir, "share.json"), cfg)
             except OSError as e:
                 log.warning("file share disabled: %s", e)
         self._lock = None
@@ -1551,11 +1555,19 @@ async def _box_addresses():
 
 async def api_share(request):
     sh = _share(request)
+    cfg = request.app["hub"].cfg
+    from . import sshshare
+    o = sh.owner or {}
     return web.json_response({
         "files": sh.list(), "free": sh.free(), "serving": sh.serving(),
-        "until": sh.state.get("until") or 0, "allow_write": bool(sh.state.get("allow_write")),
-        "tftp_running": sh.tftp is not None, "tftp_error": sh.tftp_error,
-        "tftp_port": request.app["hub"].cfg.tftp_port,
+        "owner": {"user": o.get("user"), "since": o.get("since")} if sh.serving() else None,
+        "allow_write": bool(sh.state.get("allow_write")),
+        "protocols": sh.state["protocols"], "running": sh.status(), "errors": sh.errors,
+        "ports": {"tftp": cfg.tftp_port, "ftp": cfg.ftp_port, "ftp_pasv": list(cfg.ftp_pasv_ports),
+                  "sftp": cfg.sftp_port},
+        "sftp_available": sshshare.AVAILABLE, "nfs_installed": share.nfs_installed(),
+        "sftp_fingerprints": sh.sftp.fingerprints() if sh.sftp else [],
+        "dir": sh.dir, "auth_mode": cfg.auth_mode,
         "transfers": sh.transfers[:15], "addresses": await _box_addresses(), "now": time.time()})
 
 
@@ -1563,17 +1575,23 @@ async def api_share_settings(request):
     sh = _share(request)
     data = await _body(request)
     user, ip = client_identity(request, request.app["hub"].cfg)
-    if "serving" in data:
-        on = bool(data["serving"])
-        hours = float(data.get("hours") or 0)
-        sh.state["serving"] = on
-        sh.state["until"] = time.time() + hours * 3600 if on and hours > 0 else 0
+    if isinstance(data.get("protocols"), dict):
+        for k, v in data["protocols"].items():
+            if k in share.PROTOCOLS:
+                sh.state["protocols"][k] = bool(v)
     if "allow_write" in data:
         sh.state["allow_write"] = bool(data["allow_write"])
+    if "serving" in data:
+        if data["serving"]:
+            sh.turn_on(user, ip, request.cookies.get(auth.COOKIE))
+        else:
+            sh.turn_off()
     sh.save_state()
-    await sh.apply(port=request.app["hub"].cfg.tftp_port)
-    log.warning("%s@%s set file serving %s, device uploads %s", user, ip,
-                "on" if sh.serving() else "off", "on" if sh.state.get("allow_write") else "off")
+    await sh.apply()
+    log.warning("%s@%s set file serving %s (%s), device uploads %s", user, ip,
+                "on" if sh.serving() else "off",
+                " ".join(k for k in share.PROTOCOLS if sh.state["protocols"].get(k)),
+                "on" if sh.state.get("allow_write") else "off")
     return await api_share(request)
 
 
@@ -1627,8 +1645,8 @@ async def api_share_file(request):
 async def device_download(request):
     """http://<box>/dl/<name>: plain HTTP for devices, only while serving is on."""
     sh = request.app["hub"].share
-    if sh is None or not sh.serving():
-        return web.Response(status=404, text="File serving is turned off on the console server.\n")
+    if sh is None or not sh.serving("http"):
+        return web.Response(status=404, text="File serving over HTTP is turned off on the console server.\n")
     try:
         path = sh.path(request.match_info["name"])
     except share.ShareError:
@@ -1914,7 +1932,9 @@ def make_app(cfg=None):
         app["kicker"] = asyncio.ensure_future(auth.kick_idle_sockets_task(app["hub"], sessions)())
         sh = app["hub"].share
         if sh:
-            await sh.apply(port=cfg.tftp_port)
+            sh.sessions = sessions
+            sessions.on_drop.append(lambda tok, s: asyncio.ensure_future(sh.check_owner()))
+            await sh.apply()   # serving is always off at start: stops a leftover NFS export too
             app["share_watch"] = asyncio.ensure_future(sh.watch())
         if cfg.enable_webproxy:
             async def own():
@@ -1929,6 +1949,13 @@ def make_app(cfg=None):
 
     async def on_shutdown(app):
         app["kicker"].cancel()
+        sh = app["hub"].share
+        if sh and sh.serving():
+            sh.turn_off()
+            try:
+                await asyncio.wait_for(sh.apply(), 20)
+            except Exception:
+                pass
         if app.get("webproxy"):
             await app["webproxy"].stop()
         for s in list(app["hub"].sessions.values()):
