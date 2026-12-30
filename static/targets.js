@@ -324,11 +324,13 @@
       refresh();
       setInterval(function () { if (!document.hidden) refresh(); }, 4000);
       // net.html links here as #new=ipmi:10.0.0.5 to pre-fill the form
-      var m = /^#new=(ipmi|ssh|telnet):(.+)$/.exec(location.hash);
+      // (the scanner adds a port: #new=ssh:10.0.0.5:2200)
+      var m = /^#new=(ipmi|ssh|telnet):([^:]+)(?::(\d+))?$/.exec(location.hash);
       if (m) {
         showForm(null);
         form.kind.value = m[1];
         form.host.value = decodeURIComponent(m[2]);
+        if (m[3] && +m[3] !== DEFAULT_PORT[m[1]]) form.port.value = m[3];
         syncKind();
         form.user.focus();
         history.replaceState(null, "", location.pathname);

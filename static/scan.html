@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scanner · webconsole</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="index">
+<header>
+  <h1><a href="./" class="home">webconsole</a> <span class="muted">/ Scanner</span></h1>
+  <nav class="who"><span id="who"></span> <a href="#" data-logout>Log out</a></nav>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Scan a subnet</h2>
+    <form id="scan-form" class="form-row scan-form">
+      <label>Subnet
+        <select id="scan-subnet"></select>
+      </label>
+      <label id="cidr-field" hidden>Subnet or address
+        <input id="scan-cidr" placeholder="192.168.0.0/24" size="20" spellcheck="false">
+      </label>
+      <button id="scan-go" type="submit">Scan</button>
+      <button id="scan-stop" type="button" class="danger" hidden>Stop</button>
+    </form>
+    <p class="hint" id="scan-help"></p>
+    <div id="scan-progress" hidden><progress id="scan-bar" max="100" value="0"></progress> <span id="scan-text"></span></div>
+    <p id="scan-msg" class="hint" hidden></p>
+  </section>
+
+  <section class="panel" id="results-panel" hidden>
+    <div class="panel-head">
+      <h2>Results <span class="muted" id="results-sub"></span></h2>
+    </div>
+    <div id="results"></div>
+  </section>
+</main>
+<footer id="footer" class="muted"></footer>
+
+<script src="common.js"></script>
+<script src="scan.js"></script>
+</body>
+</html>

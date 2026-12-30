@@ -134,6 +134,8 @@ if command -v apt-get >/dev/null; then
     apt-get install -y -q ipmitool openssh-client iproute2
     # XMODEM/YMODEM/ZMODEM for sending firmware over serial lines
     apt-get install -y -q lrzsz || true
+    # MAC address vendor names for the scanner
+    apt-get install -y -q ieee-data || true
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
     if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
@@ -155,6 +157,7 @@ elif command -v dnf >/dev/null; then
     dnf install -y lighttpd-mod_openssl lighttpd-filesystem
     dnf install -y ipmitool openssh-clients telnet iproute
     dnf install -y lrzsz || true
+    dnf install -y hwdata || true
     # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
     # does not enable the standalone dnsmasq service.
     if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi

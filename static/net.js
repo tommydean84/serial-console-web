@@ -56,6 +56,7 @@
         '<label class="addr-field">This box\u2019s address on the port <input name="addresses" size="28" value="' + esc(addr) + '" placeholder="192.168.0.1/24"></label>' +
         '<button type="submit"' + (busy[i.name] ? " disabled" : "") + ">Apply</button>" +
         '<button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" +
+        (i.addresses.length ? ' <a class="btn secondary" href="scan.html?iface=' + encodeURIComponent(i.name) + '" title="Open the scanner on this port\u2019s subnet">Scanner</a>' : "") +
         "</form>";
     } else if (i.uplink) {
       h += '<p class="hint">Left alone on purpose. Changing it could cut you off from this box.</p>';

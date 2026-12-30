@@ -21,6 +21,8 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * **File browser for SSH consoles:** browse, upload, download and edit files over the
   terminal's own login (SFTP), optionally following the shell's folder
 * **Network Connections page:** set up a spare port to reach a BMC on a direct cable
+* **Network scanner:** find devices on a subnet, with their open ports, MAC vendor,
+  host and NetBIOS names, and buttons to connect
 * **File share for firmware and configs:** a built-in TFTP server and plain-HTTP
   downloads for devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
@@ -133,6 +135,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_ADMIN_GROUPS` | `wheel sudo` | Who gets the System page |
 | `WEBCONSOLE_SESSION_IDLE_HOURS` | `12` | Idle logout |
 | `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` / `_SHARE` | `yes` | Turn off network consoles, the Network Connections page, the System page, the SSH file browser or the file share |
+| `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
 
@@ -310,6 +313,38 @@ private dnsmasq on that one port. The installer adds the dnsmasq program for thi
 NetworkManager's copy can't start; set `bind-interfaces` with an `interface=` line in
 `/etc/dnsmasq.conf`, or disable the service. If you install NetworkManager after
 webconsole, run `install.sh` again so it adds dnsmasq.
+
+### Scanner
+
+The **Scanner** page (header link, or **Scanner** on a port of the Network Connections
+page) finds what's on one subnet. Pick a port's subnet or type a subnet or single
+address, and press **Scan**. It runs once, only when you press it; nothing scans in the
+background.
+
+For every address it checks TCP 22, 23, 80, 443, 2200, 3389, 5900, 8080 and 8443, and
+sends three UDP probes: an IPMI ping (623), a DHCPINFORM that only DHCP servers answer
+(67), and a NetBIOS name query (137). Then it reads the MACs the box learned, looks up
+each MAC's vendor, and adds host names from reverse DNS and DHCP leases. A host shows
+up if it answered anything, even a refusal. No root or nmap is needed. A /24 takes
+about 10 seconds.
+
+Each host gets buttons for what answered: **SSH** (22, or 2200 for IBM), **Telnet**,
+**IPMI SOL** (they ask for a user name and open a terminal; the password is asked in
+the terminal), **Web** (opens the page from your own computer, so only if your
+computer can reach that address), **Save as connection** (opens the New connection form
+filled in) and **Re-check**, which probes just that host again.
+
+Limits, so a scan stays polite:
+
+* Up to a /22 (1022 addresses), at about 400 connection attempts a second, and one
+  scan at a time for the whole box.
+* Console users can scan only the subnets of spare ports. Anything else counts as the
+  LAN: only admins can scan it, after a warning, because a sweep can set off an
+  intrusion detection system that blocks the box or shuts its switch port. Tell the
+  network team before scanning a LAN you don't own.
+
+Vendor names come from the IEEE list (`ieee-data` on Debian, `hwdata` on AlmaLinux,
+added by `install.sh`), with a short built-in list as a fallback.
 
 ### File share (firmware, configs, switch recovery)
 

@@ -22,7 +22,7 @@ import urllib.parse
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, auth, netctl, sftp, share, system
+from . import __version__, auth, netctl, scanner, sftp, share, system
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
@@ -87,6 +87,7 @@ class Config(object):
         self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
         self.enable_sftp = env_bool("WEBCONSOLE_ENABLE_SFTP", True)
         self.enable_share = env_bool("WEBCONSOLE_ENABLE_SHARE", True)
+        self.enable_scan = env_bool("WEBCONSOLE_ENABLE_SCAN", True)
         self.share_dir = os.environ.get("WEBCONSOLE_SHARE_DIR", "") or os.path.join(self.state_dir, "share")
         self.tftp_port = int(os.environ.get("WEBCONSOLE_TFTP_PORT", "69"))
 
@@ -582,6 +583,7 @@ class Hub(object):
         self.cfg = cfg
         self.sessions = {}  # key -> Session (serial: real device path)
         self.targets = TargetStore(os.path.join(cfg.state_dir, "targets.json"))
+        self.scanner = scanner.Scanner()
         self.share = None
         if cfg.enable_share:
             try:
@@ -636,6 +638,7 @@ async def api_meta(request):
         "auth_mode": cfg.auth_mode,
         "system": cfg.enable_system and bool(sess.get("admin")),
         "share": cfg.enable_share,
+        "scan": cfg.enable_scan,
         "hostname": os.uname().nodename,
         "baud_rates": [b for b in BAUD_RATES if b in BAUD_CONST],
         "data_bits": sorted(DATA_BITS), "parities": list(PARITIES),
@@ -1149,6 +1152,74 @@ async def handle_command(session, client, cmd):
         await reply(type="error", message=str(e))
 
 
+# ---------------------------------------------------------------- network scanner
+def _scan_guard(request):
+    cfg = request.app["hub"].cfg
+    if not cfg.enable_scan:
+        raise web.HTTPForbidden(text=json.dumps({"error": "The network scanner is turned off on this server."}),
+                                content_type="application/json")
+    return cfg, request.app["hub"].scanner
+
+
+async def _scan_allowed(request, cfg, net, data):
+    """Console users may scan only the subnets of spare ports; a scan that
+    reaches the LAN is for administrators, after a warning."""
+    if not await scanner.is_lan(net, cfg.net_ifaces):
+        return None
+    if not (auth.session_of(request) or {}).get("admin"):
+        return _json_error("Only administrators can scan the LAN (anything outside the spare ports' subnets).", 403)
+    if not data.get("confirm_lan"):
+        return web.json_response({"confirm_lan": True, "error": "This scan reaches the LAN."}, status=409)
+    return None
+
+
+async def api_scan(request):
+    cfg, sc = _scan_guard(request)
+    cur = sc.current
+    return web.json_response({"subnets": await scanner.subnets(cfg.net_ifaces),
+                              "admin": bool((auth.session_of(request) or {}).get("admin")),
+                              "tcp_ports": scanner.TCP_PORTS, "max_prefix": scanner.MAX_PREFIX,
+                              "scan": cur.summary() if cur else None})
+
+
+async def api_scan_start(request):
+    cfg, sc = _scan_guard(request)
+    data = await _body(request)
+    user, ip = client_identity(request, cfg)
+    try:
+        net = scanner.parse_target(data.get("cidr"))
+        refused = await _scan_allowed(request, cfg, net, data)
+        if refused is not None:
+            return refused
+        scan = await sc.start(str(net), user, cfg.net_ifaces, data.get("iface"))
+    except scanner.ScanError as e:
+        return _json_error(str(e))
+    log.warning("%s@%s started a network scan of %s", user, ip, scan.cidr)
+    return web.json_response({"scan": scan.summary()})
+
+
+async def api_scan_recheck(request):
+    cfg, sc = _scan_guard(request)
+    data = await _body(request)
+    user, ip = client_identity(request, cfg)
+    try:
+        net = scanner.parse_target(data.get("ip"))
+        refused = await _scan_allowed(request, cfg, net, dict(data, confirm_lan=True))
+        if refused is not None:
+            return refused
+        host = await sc.recheck(str(net.network_address), user)
+    except scanner.ScanError as e:
+        return _json_error(str(e))
+    log.info("%s@%s re-checked %s", user, ip, data.get("ip"))
+    return web.json_response({"host": host, "scan": sc.current.summary() if sc.current else None})
+
+
+async def api_scan_cancel(request):
+    _, sc = _scan_guard(request)
+    sc.cancel()
+    return web.json_response({"ok": True})
+
+
 # ---------------------------------------------------------------- file share (TFTP / HTTP / XMODEM)
 def _share(request):
     sh = request.app["hub"].share
@@ -1496,6 +1567,10 @@ def make_app(cfg=None):
     r.add_post("/api/sftp/{key}/write", api_sftp_write)
     r.add_post("/api/sftp/{key}/upload", api_sftp_upload)
     r.add_post("/api/sftp/{key}/op", api_sftp_op)
+    r.add_get("/api/scan", api_scan)
+    r.add_post("/api/scan", api_scan_start)
+    r.add_post("/api/scan/recheck", api_scan_recheck)
+    r.add_post("/api/scan/cancel", api_scan_cancel)
     r.add_get("/api/share", api_share)
     r.add_post("/api/share/settings", api_share_settings)
     r.add_post("/api/share/upload", api_share_upload)

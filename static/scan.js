@@ -1,0 +1,222 @@
+// Network scanner page: scan one subnet on demand and act on what answered.
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var info = null, last = null, poll = null, rechecking = {};
+  var PORT_NAME = { 22: "SSH", 23: "Telnet", 80: "HTTP", 443: "HTTPS", 2200: "SSH (IBM)", 3389: "RDP", 5900: "VNC",
+                    8080: "HTTP", 8443: "HTTPS" };
+  var UDP_NAME = { 623: "IPMI", 67: "DHCP server", 137: "NetBIOS" };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function api(method, path, body) {
+    return fetch(path, {
+      method: method, credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) { var e = new Error(d.error || ("HTTP " + r.status)); e.status = r.status; e.data = d; throw e; }
+        return d;
+      });
+    });
+  }
+  function msg(text, error) {
+    var m = $("scan-msg");
+    m.hidden = !text;
+    m.textContent = text || "";
+    m.className = error ? "error" : "hint";
+  }
+
+  // ------------------------------------------------------------------ subnet picker
+  function fillSubnets() {
+    var sel = $("scan-subnet");
+    var opts = info.subnets.map(function (s, i) {
+      var off = s.lan && !info.admin;
+      return '<option value="' + i + '"' + (off ? " disabled" : "") + ">" + esc(s.iface + " \u00b7 " + s.scan) +
+        (s.lan ? " (LAN" + (info.admin ? "" : ", administrators only") + ")" : " (spare port)") + "</option>";
+    });
+    opts.push('<option value="custom">Other subnet or address\u2026</option>');
+    sel.innerHTML = opts.join("");
+    var first = info.subnets.findIndex(function (s) { return !s.lan; });
+    var want = new URLSearchParams(location.search).get("iface");
+    if (want) info.subnets.forEach(function (s, i) { if (s.iface === want && (!s.lan || info.admin)) first = i; });
+    sel.value = first >= 0 ? String(first) : "custom";
+    syncPicker();
+    $("scan-help").innerHTML = "Checks TCP " + info.tcp_ports.join(", ") + " and UDP 623 (IPMI), 67 (DHCP) and 137 (NetBIOS name) on every address, " +
+      "then reads MACs, vendors and names. Up to /" + info.max_prefix + ". It runs once, only when you press Scan." +
+      (info.admin ? " Scanning the LAN can set off an intrusion detection system: tell the network team first." :
+        " Console users can scan the subnets of spare ports; LAN scans are for administrators.");
+  }
+  function syncPicker() {
+    $("cidr-field").hidden = $("scan-subnet").value !== "custom";
+  }
+  function chosen() {
+    var v = $("scan-subnet").value;
+    if (v === "custom") return { cidr: $("scan-cidr").value.trim() };
+    var s = info.subnets[+v];
+    return { cidr: s.scan, iface: s.iface };
+  }
+
+  // ------------------------------------------------------------------ results
+  function actions(h) {
+    var b = [];
+    var ports = h.ports, udp = h.udp;
+    if (ports.indexOf(22) >= 0) b.push('<button data-do="ssh" data-port="22">SSH</button>');
+    if (ports.indexOf(2200) >= 0) b.push('<button data-do="ssh" data-port="2200" class="secondary">SSH :2200</button>');
+    if (ports.indexOf(23) >= 0) b.push('<button data-do="telnet" class="secondary">Telnet</button>');
+    if (udp.indexOf(623) >= 0) b.push('<button data-do="ipmi">IPMI SOL</button>');
+    var web = [443, 8443, 80, 8080].filter(function (p) { return ports.indexOf(p) >= 0; })[0];
+    if (web) b.push('<a class="btn secondary" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, web)) +
+      '" title="Opens from your computer, so it only works if your computer can reach this address">Web</a>');
+    b.push('<button data-do="save" class="secondary" title="Open the New connection form filled in with this host">Save as connection</button>');
+    b.push('<button data-do="recheck" class="secondary" title="Probe this host again"' + (rechecking[h.ip] ? " disabled" : "") + ">" +
+      (rechecking[h.ip] ? "Checking\u2026" : "Re-check") + "</button>");
+    return b.join(" ");
+  }
+  function webUrl(ip, port) {
+    var https = port === 443 || port === 8443;
+    return (https ? "https://" : "http://") + ip + ((port === 443 || port === 80) ? "" : ":" + port) + "/";
+  }
+  function portBadges(h) {
+    var out = h.ports.map(function (p) {
+      var label = p + (PORT_NAME[p] ? " " + PORT_NAME[p] : "");
+      if ([80, 443, 8080, 8443].indexOf(p) >= 0) {
+        return '<a class="badge port-badge" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, p)) + '">' + esc(label) + "</a>";
+      }
+      return '<span class="badge port-badge">' + esc(label) + "</span>";
+    });
+    h.udp.forEach(function (p) {
+      out.push('<span class="badge port-badge ' + (p === 623 ? "kind-ipmi" : "") + '">' + esc(p + "/udp " + (UDP_NAME[p] || "")) + "</span>");
+    });
+    return out.join(" ") || '<span class="muted">none (but it answered)</span>';
+  }
+
+  function render() {
+    var s = last;
+    if (!s) { $("results-panel").hidden = true; return; }
+    $("results-panel").hidden = false;
+    var running = s.state === "running";
+    $("results-sub").textContent = s.cidr + " \u00b7 " + (running ? "scanning" : s.state) + " \u00b7 " + s.hosts.length + " host" +
+      (s.hosts.length === 1 ? "" : "s") + " \u00b7 by " + s.user + " at " + new Date(s.started * 1000).toLocaleTimeString();
+    if (!s.hosts.length) {
+      $("results").innerHTML = '<p class="muted">' + (running ? "Nothing yet\u2026" : "Nothing answered. Check the cable, the port's mode and address on the Network Connections page, or the subnet.") + "</p>";
+    } else {
+      $("results").innerHTML = '<table class="hosts scan-table"><thead><tr><th>Address</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>NetBIOS</th><th>Open ports</th><th></th></tr></thead><tbody>' +
+        s.hosts.map(function (h) {
+          return '<tr data-ip="' + esc(h.ip) + '"><td><code>' + esc(h.ip) + "</code>" +
+            (h.noanswer ? '<br><span class="error">no answer at ' + esc(new Date(h.noanswer * 1000).toLocaleTimeString()) + "</span>" :
+              h.rechecked ? '<br><span class="muted">checked ' + esc(new Date(h.rechecked * 1000).toLocaleTimeString()) + "</span>" : "") +
+            "</td><td><code>" + esc(h.mac) + "</code></td><td>" + esc(h.vendor) + "</td><td>" + esc(h.hostname) + "</td><td>" +
+            esc(h.netbios) + "</td><td>" + portBadges(h) + '</td><td class="row-actions">' + (running ? "" : actions(h)) + "</td></tr>";
+        }).join("") + "</tbody></table>";
+    }
+    if (s.notes && s.notes.length) $("results").innerHTML += '<p class="hint">' + s.notes.map(esc).join("<br>") + "</p>";
+    if (s.error) $("results").innerHTML += '<p class="error">' + esc(s.error) + "</p>";
+  }
+
+  function showProgress(s) {
+    var running = s && s.state === "running";
+    $("scan-progress").hidden = !running;
+    $("scan-go").disabled = running;
+    $("scan-stop").hidden = !running;
+    if (running) {
+      var pct = s.total ? Math.floor(s.done * 100 / s.total) : 0;
+      $("scan-bar").value = pct;
+      $("scan-text").textContent = "Scanning " + s.cidr + "\u2026 " + pct + "% (" + s.hosts.length + " found so far)";
+    }
+  }
+
+  function watch() {
+    clearTimeout(poll);
+    api("GET", "api/scan").then(function (d) {
+      last = d.scan;
+      showProgress(last);
+      render();
+      if (last && last.state === "running") poll = setTimeout(watch, 700);
+    }).catch(function (e) { msg(e.message, true); });
+  }
+
+  function start(confirmLan) {
+    var body = chosen();
+    if (!body.cidr) { msg("Enter a subnet like 192.168.0.0/24, or one address.", true); return; }
+    if (confirmLan) body.confirm_lan = true;
+    msg("");
+    api("POST", "api/scan", body).then(function (d) {
+      last = d.scan;
+      showProgress(last);
+      render();
+      poll = setTimeout(watch, 500);
+    }).catch(function (e) {
+      if (e.status === 409 && e.data && e.data.confirm_lan) {
+        if (confirm("Scan " + body.cidr + "?\n\nThis reaches the LAN, not just a spare port. A sweep of many addresses can set off an " +
+                    "intrusion detection system, which may block this box or shut its switch port. Tell the network team first if you're not sure.")) {
+          start(true);
+        }
+        return;
+      }
+      msg(e.message, true);
+    });
+  }
+
+  function connect(kind, ip, port) {
+    var body = { kind: kind, host: ip };
+    if (port) body.port = port;
+    if (kind !== "telnet") {
+      var u = prompt((kind === "ipmi" ? "BMC user name for " : "User name for ") + ip + " (the password is asked in the terminal):",
+                     kind === "ipmi" ? "admin" : "root");
+      if (!u) return;
+      body.user = u;
+    }
+    api("POST", "api/connect", body).then(function (d) {
+      window.open("term.html?target=" + encodeURIComponent(d.target.id), "webconsole-t-" + d.target.id);
+    }).catch(function (e) { msg(e.message, true); });
+  }
+
+  $("results").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-do]");
+    if (!b) return;
+    var ip = b.closest("tr").getAttribute("data-ip");
+    var h = last.hosts.filter(function (x) { return x.ip === ip; })[0];
+    var what = b.getAttribute("data-do");
+    if (what === "ssh") return connect("ssh", ip, +b.getAttribute("data-port"));
+    if (what === "telnet") return connect("telnet", ip);
+    if (what === "ipmi") return connect("ipmi", ip);
+    if (what === "save") {
+      var kind = h.udp.indexOf(623) >= 0 ? "ipmi" : h.ports.indexOf(22) >= 0 ? "ssh" : h.ports.indexOf(2200) >= 0 ? "ssh:2200" :
+        h.ports.indexOf(23) >= 0 ? "telnet" : "ssh";
+      var parts = kind.split(":");
+      location.href = "./#new=" + parts[0] + ":" + encodeURIComponent(ip) + (parts[1] ? ":" + parts[1] : "");
+      return;
+    }
+    if (what === "recheck") {
+      rechecking[ip] = true;
+      render();
+      api("POST", "api/scan/recheck", { ip: ip }).then(function (d) {
+        if (d.scan) last = d.scan;
+      }).catch(function (e) { msg(e.message, true); }).then(function () {
+        delete rechecking[ip];
+        render();
+      });
+    }
+  });
+  $("scan-form").addEventListener("submit", function (ev) { ev.preventDefault(); start(false); });
+  $("scan-stop").addEventListener("click", function () { api("POST", "api/scan/cancel").then(watch); });
+  $("scan-subnet").addEventListener("change", syncPicker);
+
+  fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
+    $("who").textContent = m.user + (m.admin ? " (admin)" : "");
+    $("footer").textContent = "webconsole " + m.version;
+  });
+  api("GET", "api/scan").then(function (d) {
+    info = d;
+    fillSubnets();
+    last = d.scan;
+    showProgress(last);
+    render();
+    if (last && last.state === "running") poll = setTimeout(watch, 700);
+  }).catch(function (e) { msg(e.message, true); });
+})();
