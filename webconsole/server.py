@@ -1561,6 +1561,7 @@ async def api_share(request):
     return web.json_response({
         "files": sh.list(), "free": sh.free(), "serving": sh.serving(),
         "owner": {"user": o.get("user"), "since": o.get("since")} if sh.serving() else None,
+        "draining": sh.draining if sh.serving() else None, "running_transfers": len(sh.running()),
         "allow_write": bool(sh.state.get("allow_write")),
         "protocols": sh.state["protocols"], "running": sh.status(), "errors": sh.errors,
         "ports": {"tftp": cfg.tftp_port, "ftp": cfg.ftp_port, "ftp_pasv": list(cfg.ftp_pasv_ports),
@@ -1645,7 +1646,7 @@ async def api_share_file(request):
 async def device_download(request):
     """http://<box>/dl/<name>: plain HTTP for devices, only while serving is on."""
     sh = request.app["hub"].share
-    if sh is None or not sh.serving("http"):
+    if sh is None or not sh.accepting("http"):
         return web.Response(status=404, text="File serving over HTTP is turned off on the console server.\n")
     try:
         path = sh.path(request.match_info["name"])

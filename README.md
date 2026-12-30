@@ -456,8 +456,11 @@ File names keep letters, digits and `. _ - + @`; anything else becomes `_`.
 
 **Serving to devices.** Tick the ways devices may use (TFTP, HTTP, FTP, SFTP / SCP,
 NFS) and press **Turn on**. Serving is always off after the box starts, and turns
-itself off when the person who turned it on logs out or their login times out. While
-it's on:
+itself off when the person who turned it on logs out or their login times out. Then
+new logins and transfers are refused, transfers already running are allowed to finish
+(for up to 30 minutes), and serving stops; anyone can press **Keep it on** (it then
+follows their login) or **Turn off now**. Turning off by hand cuts running transfers
+off, and a partly uploaded file is deleted, never kept half-written. While it's on:
 
 * **TFTP** answers on UDP 69: `copy tftp://<box>/<file> flash:`. Large files work (block
   number rollover, `blksize` and `tsize` are supported).

@@ -77,6 +77,7 @@ class Share(object):
             pass
         self.state["serving"] = False      # off by default after every start
         self.owner = None                  # {"user", "ip", "token", "since"} of whoever turned it on
+        self.draining = None               # why serving is winding down, while transfers finish
         self.sessions = None               # auth.Sessions, to notice logouts
         self.tftp = None
         self.ftp = None
@@ -130,6 +131,13 @@ class Share(object):
             return False
         return True if proto is None else bool(self.state["protocols"].get(proto))
 
+    def accepting(self, proto=None):
+        """Serving and taking new logins and transfers (not winding down)."""
+        return self.serving(proto) and not self.draining
+
+    def running(self):
+        return [t for t in self.transfers if t.get("state") == "running"]
+
     def note(self, t):
         self.transfers.insert(0, t)
         del self.transfers[30:]
@@ -150,10 +158,14 @@ class Share(object):
     def turn_on(self, user=None, ip=None, token=None):
         self.state["serving"] = True
         self.owner = {"user": user, "ip": ip, "token": token, "since": time.time()}
+        self.draining = None
 
     def turn_off(self):
+        """Off at once: transfers still running are cut off, and partly
+        uploaded files are deleted."""
         self.state["serving"] = False
         self.owner = None
+        self.draining = None
 
     async def apply(self):
         """Start or stop each server to match the state."""
@@ -254,10 +266,29 @@ class Share(object):
         o = self.owner
         if not self.serving() or not o or not o.get("token") or self.sessions is None:
             return
-        if self.sessions.get(o["token"], touch=False) is None:
-            log.warning("file serving turned off: %s logged out or their login timed out", o.get("user"))
-            self.turn_off()
-            await self.apply()
+        if self.draining or self.sessions.get(o["token"], touch=False) is not None:
+            return
+        self.draining = "%s logged out or their login timed out" % (o.get("user") or "Whoever turned it on")
+        asyncio.ensure_future(self._wind_down(o))
+
+    async def _wind_down(self, owner, limit=1800):
+        """Refuse new logins and transfers, let the ones running finish (for at
+        most half an hour), then turn serving off."""
+        n = len(self.running())
+        log.warning("file serving turning off: %s%s", self.draining,
+                    "; waiting for %d transfer(s) to finish" % n if n else "")
+        until = time.time() + limit
+        while self.running() and time.time() < until:
+            await asyncio.sleep(2)
+            if not self.draining or self.owner is not owner:
+                return   # turned off by hand, or turned on again meanwhile
+        if not self.draining or self.owner is not owner:
+            return
+        if self.running():
+            log.warning("file serving: transfers still running after %d min are cut off", limit // 60)
+        self.turn_off()
+        await self.apply()
+        log.warning("file serving turned off")
 
 
 # ---------------------------------------------------------------- NFS (kernel server, via the root helper)
@@ -453,6 +484,8 @@ class TFTPServer(asyncio.DatagramProtocol):
         for i in range(2, len(parts) - 1, 2):
             opts[parts[i].decode("latin-1").lower()] = parts[i + 1].decode("latin-1")
         write = op == WRQ
+        if self.share.draining:
+            return self.error(addr, E_ACCESS, "File serving is turning off")
         try:
             name = clean_name(raw)
         except ShareError:

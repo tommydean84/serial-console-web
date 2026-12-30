@@ -41,12 +41,17 @@ class FTPServer(object):
         log.info("ftp server on (TCP %d, passive %d-%d)", self.port, *self.pasv_ports)
 
     async def stop(self):
-        if self.server:
-            self.server.close()
-            await self.server.wait_closed()
-            self.server = None
+        srv, self.server = self.server, None
+        if srv:
+            srv.close()
+        # cancel sessions first: wait_closed() waits for open connections (3.12+)
         for c in list(self.clients):
             c.cancel()
+        if srv:
+            try:
+                await asyncio.wait_for(srv.wait_closed(), 5)
+            except asyncio.TimeoutError:
+                pass
         log.info("ftp server off")
 
     async def _client(self, reader, writer):
@@ -111,7 +116,7 @@ class Session(object):
             line = line.decode("utf-8", "replace").rstrip("\r\n")
             cmd, _, arg = line.partition(" ")
             cmd = cmd.upper()
-            if not self.share.serving() and cmd != "QUIT":
+            if not self.share.accepting() and cmd != "QUIT":
                 await self.reply(421, "File serving was turned off on the console server")
                 return
             h = getattr(self, "c_" + cmd, None)
@@ -422,6 +427,9 @@ class Session(object):
                     info["bytes"] += len(b)
         except (OSError, ConnectionError) as e:
             err = str(getattr(e, "strerror", None) or e)
+        except asyncio.CancelledError:
+            self.share.end(info, "cut off: serving turned off")
+            raise
         finally:
             try:
                 w.close()
@@ -471,6 +479,14 @@ class Session(object):
                 info["bytes"] += len(b)
         except (OSError, ConnectionError, asyncio.TimeoutError) as e:
             err = str(getattr(e, "strerror", None) or e or "timed out")
+        except asyncio.CancelledError:
+            f.close()
+            try:
+                os.unlink(p + ".part")
+            except OSError:
+                pass
+            self.share.end(info, "cut off: serving turned off (partial file deleted)")
+            raise
         finally:
             f.close()
             try:

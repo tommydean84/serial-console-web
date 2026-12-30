@@ -51,7 +51,13 @@
     var ip = ips.length ? ips[0].ip : "<box>";
     // serving state
     var st = $("serve-state");
-    if (on) {
+    if (on && d.draining) {
+      var n = d.running_transfers || 0;
+      st.innerHTML = '<p><span class="badge busy">Turning off</span> ' + esc(d.draining) + ". " +
+        (n ? "Waiting for " + n + " transfer" + (n === 1 ? "" : "s") + " to finish; new ones are refused." : "Stopping now.") + "</p>";
+      $("serve-buttons").innerHTML = '<button data-serve="on" class="secondary" title="Keep serving; it then turns off when you log out">Keep it on</button> ' +
+        '<button data-serve="off" class="danger" title="Cut off the transfers that are still running (partly uploaded files are deleted)">Turn off now</button>';
+    } else if (on) {
       var who = d.owner && d.owner.user;
       st.innerHTML = '<p><span class="badge free">Serving</span> since ' + esc(clock(d.owner && d.owner.since || d.now)) +
         (who ? ", turned on by <b>" + esc(who) + "</b>. Turns off when " + esc(who) + " logs out or the box restarts." :

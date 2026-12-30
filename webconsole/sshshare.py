@@ -11,6 +11,7 @@ Old network gear is supported: every key exchange, cipher and MAC asyncssh
 knows is offered (newest first), and there are ed25519 and RSA host keys.
 """
 
+import asyncio
 import logging
 import os
 
@@ -44,6 +45,7 @@ def _server_classes(share):
             super().__init__(chan, chroot=share.dir.encode())
             peer = chan.get_extra_info("peername") or ("?", 0)
             self.peer = peer[0]
+            self.handles = set()
 
         def _name(self, path):
             real = self.map_path(path)
@@ -52,7 +54,7 @@ def _server_classes(share):
             return os.path.basename(real).decode("utf-8", "replace")
 
         def open(self, path, pflags, attrs):
-            if not share.serving():
+            if not share.accepting():
                 raise asyncssh.SFTPPermissionDenied("File serving is turned off")
             name = self._name(path)
             writing = pflags & (asyncssh.FXF_WRITE | asyncssh.FXF_APPEND | asyncssh.FXF_CREAT | asyncssh.FXF_TRUNC)
@@ -65,7 +67,9 @@ def _server_classes(share):
                     raise asyncssh.SFTPNoSuchFile("No such file")
                 info = share.begin({"name": name, "client": self.peer, "dir": "download (SFTP/SCP)",
                                     "size": os.path.getsize(p)})
-                return _Handle(open(p, "rb"), info)
+                h = _Handle(open(p, "rb"), info)
+                self.handles.add(h)
+                return h
             if not share.state.get("allow_write"):
                 raise asyncssh.SFTPPermissionDenied("Device uploads are turned off on the console server")
             try:
@@ -77,7 +81,9 @@ def _server_classes(share):
                 raise asyncssh.SFTPFileAlreadyExists("%s already exists in the file share" % name)
             f = open(p + ".part", "xb")
             info = share.begin({"name": name, "client": self.peer, "dir": "upload (SFTP/SCP)", "size": None})
-            return _Handle(f, info, p + ".part", p)
+            h = _Handle(f, info, p + ".part", p)
+            self.handles.add(h)
+            return h
 
         def read(self, h, offset, size):
             h.f.seek(offset)
@@ -96,8 +102,16 @@ def _server_classes(share):
         def close(self, h):
             if not isinstance(h, _Handle):
                 return super().close(h)
+            self.handles.discard(h)
             h.f.close()
-            if h.part:
+            if h.part and not share.serving():
+                # closed because serving was turned off mid-upload
+                try:
+                    os.unlink(h.part)
+                except OSError:
+                    pass
+                share.end(h.info, "cut off: serving turned off (partial file deleted)")
+            elif h.part:
                 os.replace(h.part, h.final)
                 log.info("sftp %s upload %s (%d bytes)", self.peer, h.info["name"], h.info["bytes"])
                 share.end(h.info, None)
@@ -105,6 +119,25 @@ def _server_classes(share):
                 done = h.info.get("size") is None or h.info["bytes"] >= h.info["size"]
                 share.end(h.info, None if done else "stopped early")
                 log.info("sftp %s download %s", self.peer, h.info["name"])
+
+        def exit(self):
+            # The connection ended with files still open (client gone, or
+            # serving turned off): drop partial uploads.
+            for h in list(self.handles):
+                self.handles.discard(h)
+                try:
+                    h.f.close()
+                except OSError:
+                    pass
+                if h.part:
+                    try:
+                        os.unlink(h.part)
+                    except OSError:
+                        pass
+                    share.end(h.info, "cut off (partial file deleted)")
+                else:
+                    share.end(h.info, "cut off")
+            return super().exit()
 
         def fstat(self, h):
             return asyncssh.SFTPAttrs.from_local(os.fstat(h.f.fileno()))
@@ -144,7 +177,7 @@ def _server_classes(share):
             return True
 
         def validate_password(self, username, password):
-            return share.serving()
+            return share.accepting()
 
         def kbdint_auth_supported(self):
             return True
@@ -153,7 +186,7 @@ def _server_classes(share):
             return "", "", "", [("Password: ", False)]
 
         def validate_kbdint_response(self, username, responses):
-            return share.serving()
+            return share.accepting()
 
     return ShareSFTP, ShareSSHServer
 
@@ -205,14 +238,15 @@ class SFTPShareServer(object):
         log.info("sftp/scp server on (TCP %d)", self.port)
 
     async def stop(self):
-        if self.acceptor:
-            self.acceptor.close()
-            try:
-                await self.acceptor.wait_closed()
-            except Exception:
-                pass
-            self.acceptor = None
-        for c in list(self.conns):
+        acc, self.acceptor = self.acceptor, None
+        if acc:
+            acc.close()
+        for c in list(self.conns):   # before wait_closed, which waits for them
             c.close()
         self.conns.clear()
+        if acc:
+            try:
+                await asyncio.wait_for(acc.wait_closed(), 5)
+            except Exception:
+                pass
         log.info("sftp/scp server off")
