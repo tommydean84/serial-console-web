@@ -57,7 +57,10 @@ your laptop.
 
 * **A supported system with systemd:** Debian 11+, Ubuntu 22.04+, Raspberry Pi OS
   (Bookworm or newer), or AlmaLinux / Rocky 8 and 9. Ideally a box dedicated to this,
-  with nothing else on ports 80 and 443.
+  with nothing else on ports 80 and 443. Debian (13 on amd64 mini PCs) is where it's
+  used and tested most; AlmaLinux and Rocky are supported but less tested, especially
+  the newer features (Network Connections changes, Wi-Fi, the file share and
+  `<hostname>.local`). Reports welcome.
 * **Internet access while installing**, for distro packages (plus EPEL on AlmaLinux)
   and the `aiohttp` Python package from PyPI.
 * **git** to fetch the code: `sudo apt install git` or `sudo dnf install git`.
