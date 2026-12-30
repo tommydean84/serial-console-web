@@ -44,6 +44,7 @@ body.index footer { text-align: center; padding: 16px; font-size: 12px; }
 .port-title { font-weight: 600; margin-bottom: 4px; }
 .port-title code { font-weight: normal; margin-left: 6px; }
 .port-sub { font-size: 13px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+.port-sub .scan-link { margin-left: 10px; font-size: 12px; padding: 2px 10px; word-break: normal; }
 .port-state { font-size: 13px; margin-top: 6px; }
 .port-actions { display: flex; gap: 8px; flex-shrink: 0; }
 

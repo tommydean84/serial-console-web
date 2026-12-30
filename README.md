@@ -415,8 +415,8 @@ webconsole, run `install.sh` again so it adds dnsmasq.
 
 ### Scanner
 
-The **Scanner** page (header link, or **Scanner** on a port of the Network Connections
-page) finds what's on one subnet. Pick a port's subnet, or choose "Other" and type
+The **Scanner** page (header link, or **Scanner** next to a port's addresses on the
+Network Connections page) finds what's on one subnet. Pick a port's subnet, or choose "Other" and type
 subnets, ranges or addresses separated by commas (`192.168.0.0/24`,
 `10.0.0.10-10.0.0.50`, `10.0.0.10-50` for the last number, `192.168.1.252`), and press
 **Scan**. It runs once, only when you press it; nothing scans in the background.

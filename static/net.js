@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var MODE_LABEL = { "dhcp-server": "DHCP server", "static": "Static IP", "dhcp-client": "DHCP client", "off": "Off", "other": "Other (set up outside this page)" };
   var scans = {};   // iface -> scan result
+  var scanOn = false; // the Scanner page is enabled
   var notes = {};   // iface -> {text, ok}
   var busy = {};
   var proxyOn = false;
@@ -46,7 +47,8 @@
       (!i.uplink && users.length ? ' <span class="badge">in use by the web page</span>' : "") +
       (i.wireless ? ' <span class="badge">wireless</span>' : "") + "</span></div>";
     h += '<div class="port-sub">Addresses: ' + (i.addresses.length ? i.addresses.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join(" ") : "none") +
-      (i.mode ? " · Mode: " + esc(MODE_LABEL[i.mode] || i.mode) + (i.mode === "other" && i.connection ? " (<code>" + esc(i.connection) + "</code>)" : "") : "") + "</div>";
+      (i.mode ? " · Mode: " + esc(MODE_LABEL[i.mode] || i.mode) + (i.mode === "other" && i.connection ? " (<code>" + esc(i.connection) + "</code>)" : "") : "") +
+      (i.addresses.length && scanOn ? ' <a class="btn secondary scan-link" href="scan.html?iface=' + encodeURIComponent(i.name) + '" title="Open the scanner on this port\u2019s subnet">Scanner</a>' : "") + "</div>";
     if (editable) {
       var mode = ["dhcp-server", "static", "dhcp-client", "off"].indexOf(i.mode) >= 0 ? i.mode : "dhcp-server";
       var addr = i.profile_addresses || (mode === "dhcp-server" ? "192.168.100.1/24" : "");
@@ -58,7 +60,6 @@
         '<label class="addr-field">This box\u2019s address on the port <input name="addresses" size="28" value="' + esc(addr) + '" placeholder="192.168.0.1/24"></label>' +
         '<button type="submit"' + (busy[i.name] ? " disabled" : "") + ">Apply</button>" +
         '<button type="button" class="secondary" data-act="scan"' + (busy[i.name] || !i.addresses.length ? " disabled" : "") + ">Find BMCs</button>" +
-        (i.addresses.length ? ' <a class="btn secondary" href="scan.html?iface=' + encodeURIComponent(i.name) + '" title="Open the scanner on this port\u2019s subnet">Scanner</a>' : "") +
         "</form>";
     } else if (i.uplink) {
       h += '<p class="hint">Left alone on purpose. Changing it could cut you off from this box.</p>';
@@ -167,6 +168,7 @@
     $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
     if (m.webproxy && !proxyOn) { proxyOn = true; if (data) render(); }
+    if (m.scan && !scanOn) { scanOn = true; if (data) render(); }
   });
   load();
   setInterval(function () { if (!document.hidden && !Object.keys(busy).some(function (k) { return busy[k]; })) load(); }, 5000);
