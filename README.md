@@ -1,5 +1,13 @@
 # serial-console-web
 
+A web-based console server you can carry around. Install it on a mini PC or a
+Raspberry Pi running Linux, plug in USB serial adapters, and work on switches,
+routers, servers and other gear from any browser: serial consoles, SSH, telnet and IPMI
+Serial-over-LAN in browser tabs, shared between people. The box can also show device
+web pages, scan for devices, and serve firmware and config files to them. It's an
+affordable alternative to a commercial console server, with no software to install on
+your laptop.
+
 ## Features
 
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
