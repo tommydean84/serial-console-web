@@ -8,7 +8,12 @@
   var results = {};   // target id -> {text, ok} from the last power/SOL action
 
   function WC() { return window.WC; }
-  function esc(s) { return WC().esc(s); }
+  // Own copy: this also runs before the start page has loaded window.WC.
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
 
   function api(method, path, body) {
     return fetch(path, {
