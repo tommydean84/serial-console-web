@@ -313,10 +313,13 @@ def wifi_args(f, new):
 
 async def wifi_networks(dev):
     """Wi-Fi networks in range of dev: [{ssid, signal, security}], strongest first."""
-    rc, out, _ = await run("nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
-                           "ifname", dev, "--rescan", "auto", timeout=25)
+    rc, out, _ = await run("nmcli", "radio", "wifi")
+    if rc == 0 and out.strip() == "disabled":
+        raise NetError("Wi-Fi is switched off on this box (turn it on with: nmcli radio wifi on)")
+    rc, out, err = await run("nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                             "ifname", dev, "--rescan", "auto", timeout=25)
     if rc != 0:
-        return []
+        raise NetError((err or out).strip() or "couldn't list Wi-Fi networks")
     best = {}
     for line in out.splitlines():
         parts = _SPLIT.split(line)

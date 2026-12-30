@@ -12,7 +12,7 @@
   var editing = {};  // iface -> true while its settings form is open
   var profEdit = null; // uuid being edited in Saved connections, or "new"
   var noUndo = false;  // "Moving the box": the next change that would cut this page off stays
-  var wifiSeen = {};   // iface -> [{ssid, signal, security}]
+  var wifiScan = { state: "", networks: [], error: "" }; // Find networks: "", "busy" or "done"
   var SEC_LABEL = { "none": "Open (no password)", "wpa-psk": "WPA/WPA2 Personal", "sae": "WPA3 Personal", "wpa-eap": "WPA/WPA2 Enterprise" };
 
   function esc(s) {
@@ -66,9 +66,14 @@
           return '<option value="' + esc(i.name) + '" data-wireless="' + (i.wireless ? 1 : 0) + '"' + (p.iface === i.name ? " selected" : "") + ">" + esc(i.name) + "</option>";
         }).join("") + "</select></label>" +
         '<span class="f-wifi" style="display:contents">' +
-        '<label>Network (SSID) <input name="ssid" size="20" list="wifi-ssids" value="' + esc(p.ssid || "") + '" autocomplete="off"></label>' +
-        '<datalist id="wifi-ssids"></datalist>' +
-        '<button type="button" class="secondary" data-act="wifi-scan" title="List the Wi-Fi networks a wireless port can see">Find networks</button>' +
+        '<label>Network (SSID) <input name="ssid" size="20" value="' + esc(p.ssid || "") + '" autocomplete="off"></label>' +
+        (wifiScan.state === "done" && wifiScan.networks.length ?
+          '<label>In range <select name="pick"><option value="">pick one\u2026</option>' + wifiScan.networks.map(function (n, k) {
+            return '<option value="' + k + '">' + esc(n.ssid + " \u2014 " + n.signal + "%, " + (n.security || "open")) + "</option>";
+          }).join("") + "</select></label>" : "") +
+        '<button type="button" class="secondary" data-act="wifi-scan" title="List the Wi-Fi networks a wireless port can see"' + (wifiScan.state === "busy" ? " disabled" : "") + ">" +
+          (wifiScan.state === "busy" ? "Looking\u2026 (up to 20 s)" : wifiScan.state === "done" ? (wifiScan.networks.length ? "Look again" : "None found; look again") : "Find networks") + "</button>" +
+        (wifiScan.error ? '<span class="error">' + esc(wifiScan.error) + "</span>" : "") +
         '<label class="tb-check" title="The network doesn\u2019t broadcast its name"><input type="checkbox" name="hidden"' + (p.hidden ? " checked" : "") + "> Hidden</label>" +
         '<label>Security <select name="security">' + ["wpa-psk", "sae", "wpa-eap", "none"].map(function (k) {
           return '<option value="' + k + '"' + ((p.security || "wpa-psk") === k ? " selected" : "") + ">" + SEC_LABEL[k] + "</option>";
@@ -354,6 +359,11 @@
     restoreForms(kept);
     Array.prototype.forEach.call(document.querySelectorAll(".port-form, .profile-form"), function (f) {
       f.addEventListener("change", function (ev) {
+        if (ev.target.name === "pick" && ev.target.value !== "") {
+          var n = wifiScan.networks[+ev.target.value];
+          if (n) { f.ssid.value = n.ssid; f.security.value = secOf(n.security); f.hidden.checked = false; }
+          ev.target.value = "";
+        }
         if (ev.target === f.mode && f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
         syncFields(f);
       });
@@ -431,25 +441,33 @@
       return load();
     });
   }
-  function wifiScan(b) {
+  // The result lives in wifiScan and is drawn by fieldsHtml, so the page's
+  // refresh can't wipe it.
+  function findNetworks(b) {
     var f = b.closest("form");
     var dev = f.iface.value || ((data.interfaces || []).filter(function (i) { return i.wireless; })[0] || {}).name;
-    if (!dev) { flash("This box has no Wi-Fi port.", false); render(); return; }
-    b.disabled = true;
-    b.textContent = "Looking\u2026";
+    wifiScan = { state: "busy", networks: [], error: "" };
+    if (!dev) wifiScan = { state: "", networks: [], error: "This box has no Wi-Fi port." };
+    render();
+    if (!dev) return;
     api("GET", "api/netwifi/" + encodeURIComponent(dev)).then(function (d) {
-      var dl = f.querySelector("#wifi-ssids");
-      dl.innerHTML = d.networks.map(function (n) {
-        return '<option value="' + esc(n.ssid) + '">' + esc(n.signal + "% " + (n.security || "open")) + "</option>";
-      }).join("");
-      b.textContent = d.networks.length ? d.networks.length + " found: pick in Network" : "None found";
-      f.ssid.focus();
-    }).catch(function (e) { b.textContent = "Find networks"; alert(e.message); }).then(function () { b.disabled = false; });
+      wifiScan = { state: "done", networks: d.networks || [], error: "" };
+    }, function (e) {
+      wifiScan = { state: "", networks: [], error: e.message };
+    }).then(render);
+  }
+  function secOf(text) {
+    text = text || "";
+    if (/802\.1X/i.test(text)) return "wpa-eap";
+    if (/WPA3/i.test(text) && !/WPA2|WPA1/i.test(text)) return "sae";
+    if (/WPA|WEP/i.test(text)) return "wpa-psk";
+    return "none";
   }
   function flash(text, ok) { notes._profiles = { text: text, ok: ok }; }
   function profAction(b) {
     var act = b.getAttribute("data-pact"), uuid = b.getAttribute("data-uuid");
     var p = (data.profiles || []).filter(function (x) { return x.uuid === uuid; })[0];
+    if (act === "new" || act === "cancel" || act === "edit") wifiScan = { state: "", networks: [], error: "" };
     if (act === "new") { profEdit = "new"; render(); return; }
     if (act === "cancel") { profEdit = null; render(); return; }
     if (act === "edit") { profEdit = uuid; render(); return; }
@@ -476,7 +494,7 @@
     var pb = ev.target.closest("button[data-pact]");
     if (pb) { profAction(pb); return; }
     var ws = ev.target.closest("button[data-act=wifi-scan]");
-    if (ws) { wifiScan(ws); return; }
+    if (ws) { findNetworks(ws); return; }
     var eb = ev.target.closest("button[data-act=edit], button[data-act=cancel-edit]");
     if (eb) {
       var nm = eb.closest(".iface").getAttribute("data-iface");

@@ -434,7 +434,7 @@ cutting yourself off:
   for that port, and they start when a cable goes in. The card shows *Saved for this
   port … starts when a cable is plugged in*.
 * **Wi-Fi:** under **Saved connections**, **Add connection** with type Wi-Fi: network
-  name (SSID, or **Find networks** to pick one in range), security (open, WPA/WPA2 or
+  name (SSID, or **Find networks** and pick one from the **In range** list, which also sets the security), security (open, WPA/WPA2 or
   WPA3 Personal, or WPA/WPA2 Enterprise with PEAP or TTLS, user name and password), and
   the address settings. A new Wi-Fi connection doesn't take over from the one you're
   using; the box joins it by itself wherever it's in range. Passwords are kept by

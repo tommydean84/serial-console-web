@@ -1344,7 +1344,10 @@ async def api_net_wifi(request):
     dev = request.match_info["iface"]
     if dev not in _ports(request.app["hub"].cfg) or not os.path.exists("/sys/class/net/%s/wireless" % dev):
         return _json_error("%s isn't a Wi-Fi port" % dev)
-    return web.json_response({"networks": await nmprofiles.wifi_networks(dev)})
+    try:
+        return web.json_response({"networks": await nmprofiles.wifi_networks(dev)})
+    except netctl.NetError as e:
+        return _json_error(str(e))
 
 
 async def api_net_pending(request):
