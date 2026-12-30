@@ -193,7 +193,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_DEFAULT_BAUD` | `9600` | |
 | `WEBCONSOLE_LOGIN_GROUPS` | `webconsole-users wheel sudo` | Who may log in |
 | `WEBCONSOLE_ADMIN_GROUPS` | `wheel sudo` | Who gets the System page |
-| `WEBCONSOLE_SESSION_IDLE_HOURS` | `12` | Idle logout |
+| `WEBCONSOLE_SESSION_IDLE_HOURS` | `1` | Log out after this long with no visible page and no open terminal (an open page refreshes itself, so it keeps the login alive) |
 | `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` / `_SHARE` | `yes` | Turn off network consoles, the Network Connections page, the System page, the SSH file browser or the file share |
 | `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |

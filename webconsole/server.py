@@ -84,7 +84,7 @@ class Config(object):
         self.users_socket = os.environ.get("WEBCONSOLE_USERS_SOCKET", "/run/webconsole-users.sock")
         self.users_group = os.environ.get("WEBCONSOLE_USERS_GROUP", "webconsole-users")
         self.admin_groups = os.environ.get("WEBCONSOLE_ADMIN_GROUPS", "wheel sudo").split()
-        self.session_idle = float(os.environ.get("WEBCONSOLE_SESSION_IDLE_HOURS", "12")) * 3600
+        self.session_idle = float(os.environ.get("WEBCONSOLE_SESSION_IDLE_HOURS", "1")) * 3600
         self.proxy_admins = os.environ.get("WEBCONSOLE_PROXY_ADMINS", "").split()
         self.enable_system = env_bool("WEBCONSOLE_ENABLE_SYSTEM", True)
         self.enable_sftp = env_bool("WEBCONSOLE_ENABLE_SFTP", True)
