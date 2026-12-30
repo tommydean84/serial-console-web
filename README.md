@@ -1,9 +1,5 @@
 # serial-console-web
 
-Service, test and configure data-center equipment over the LAN from a small,
-portable device such as a mini PC or Raspberry Pi, as an affordable alternative to commercial console servers.
-Keep the laptop docked for multitasking, and manage hardware with a user friendly web interface.
-
 ## Features
 
 * Lists `/dev/ttyUSB*` and `/dev/ttyACM*` with their stable `/dev/serial/by-id` and
