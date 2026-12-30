@@ -154,7 +154,7 @@ under each port on the page; no restart needed.
   **Save log** only has output from that point on (a dim "log restarted" line marks the
   spot on screen). **Clear screen** only clears the screen, not the log. The box's own
   session logs in `/var/log/webconsole` aren't affected by either.
-* **Upload script…** sends a text file one line at a time, with a pause between lines
+* **Upload script** sends a text file one line at a time, with a pause between lines
   (Options, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
   pause for slow commands.
@@ -172,7 +172,7 @@ has a **Sync** box:
 
 * **Broadcast typing**: keys typed in any Sync pane go to every Sync pane.
 * **Command box**: Enter sends a command to all Sync panes; several lines go out one at
-  a time. **Upload script…** works the same way.
+  a time. **Upload script** works the same way.
 
 Each pane has its own log name, **Save log**, **Restart log** and **Clear**; the toolbar
 has **Save all logs**, **Restart all logs** and **Clear all**. BREAK is always per pane.
@@ -279,9 +279,9 @@ Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi. For a sp
 
 | Mode | Use it when |
 |---|---|
-| DHCP server | The BMC is set to DHCP. The port gets 192.168.100.1/24 and leases are listed |
 | Static IP | The BMC has a fixed address, e.g. `192.168.0.1/24` for an iDRAC at 192.168.0.120 |
 | DHCP client | The port connects to a device that already has a DHCP server |
+| DHCP server | The BMC is set to DHCP. The port gets 192.168.100.1/24 and leases are listed |
 | Off | Disconnect the port |
 
 Safeguards, so the page can't cut anyone off or disturb the LAN:

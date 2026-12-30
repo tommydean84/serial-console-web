@@ -204,3 +204,5 @@ a.reach-icon:hover { background: #1c2330; }
 .xfer-menu { left: 0; right: auto; }
 .share-controls .tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 #free { margin: 0 12px 0 auto; }
+.serial-settings { background: #151a22; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 2px; margin: 4px 0 12px; }
+.serial-settings .hint { margin: 6px 0 8px; }

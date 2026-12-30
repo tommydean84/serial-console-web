@@ -50,7 +50,7 @@
       var addr = i.profile_addresses || (mode === "dhcp-server" ? "192.168.100.1/24" : "");
       h += '<form class="form-row iface-form" style="margin-top:12px;align-items:flex-end">' +
         '<label>Mode <select name="mode">' +
-          ["dhcp-server", "static", "dhcp-client", "off"].map(function (m) {
+          ["static", "dhcp-client", "dhcp-server", "off"].map(function (m) {
             return '<option value="' + m + '"' + (m === mode ? " selected" : "") + ">" + MODE_LABEL[m] + "</option>";
           }).join("") + "</select></label>" +
         '<label class="addr-field">This box\u2019s address on the port <input name="addresses" size="28" value="' + esc(addr) + '" placeholder="192.168.0.1/24"></label>' +
@@ -82,7 +82,7 @@
     });
     ((scan && scan.neighbors) || i.neighbors || []).forEach(function (nb) {
       if (seen[nb.ip]) return;
-      rows += hostRow(nb.ip, nb.mac, "seen on the wire");
+      rows += hostRow(nb.ip, nb.mac, "");
       seen[nb.ip] = true;
     });
     if (rows) {

@@ -3,36 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Console Server</title>
+<title>webconsole</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="index">
 <header>
-  <h1>Console Server <span id="hostname" class="muted"></span></h1>
+  <h1>webconsole <span id="hostname" class="muted"></span></h1>
   <nav class="who"><a href="net.html" id="net-link" hidden>Network Connections</a> <a href="share.html" id="share-link" hidden>File share</a> <a href="system.html" id="system-link" hidden>System</a> <span id="who"></span> <a href="#" data-logout id="logout-link" hidden>Log out</a></nav>
 </header>
 
 <main>
   <section class="panel" id="settings-panel">
-    <h2>Connection settings</h2>
-    <div class="form-row">
-      <label>Baud <select id="baud"></select></label>
-      <label>Data bits <select id="data_bits"></select></label>
-      <label>Parity <select id="parity"></select></label>
-      <label>Stop bits <select id="stop_bits"></select></label>
-      <label>Flow control
-        <select id="flow">
-          <option value="none">None</option>
-          <option value="rtscts">RTS/CTS (hardware)</option>
-          <option value="xonxoff">XON/XOFF (software)</option>
-        </select>
-      </label>
-    </div>
-    <p class="hint">Settings apply to the next port you open. "Open terminal" gives each port its own browser tab; tick several ports and use "Open selected together" to tile them in one tab and type into all of them at once.</p>
-  </section>
-
-  <section class="panel">
     <div class="panel-head">
       <h2>Serial ports</h2>
       <span class="multi-bar">
@@ -41,6 +23,22 @@
         <button id="open-multi" disabled title="Open the ticked ports tiled in one tab, with broadcast typing">Open selected together</button>
         <button id="refresh" class="secondary">Refresh</button>
       </span>
+    </div>
+    <div class="serial-settings">
+      <div class="form-row">
+        <label>Baud <select id="baud"></select></label>
+        <label>Data bits <select id="data_bits"></select></label>
+        <label>Parity <select id="parity"></select></label>
+        <label>Stop bits <select id="stop_bits"></select></label>
+        <label>Flow control
+          <select id="flow">
+            <option value="none">None</option>
+            <option value="rtscts">RTS/CTS (hardware)</option>
+            <option value="xonxoff">XON/XOFF (software)</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">Connection settings apply to the next port you open. "Open terminal" gives each port its own browser tab; tick several ports and use "Open selected together" to tile them in one tab and type into all of them at once.</p>
     </div>
     <div id="ports"><p class="muted">Loading…</p></div>
   </section>
