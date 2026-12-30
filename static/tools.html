@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools · webconsole</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="index">
+<header>
+  <h1><a href="./" class="home">webconsole</a> <span class="muted">/ Tools</span></h1>
+  <nav class="who"><span id="who"></span> <a href="#" data-logout>Log out</a></nav>
+</header>
+
+<main>
+  <section class="panel" id="web-panel" hidden>
+    <h2>Web page through this box</h2>
+    <form id="web-form" class="form-row tool-form">
+      <label>Device <input name="host" required placeholder="192.168.0.120" size="20" spellcheck="false"></label>
+      <label>Type
+        <select name="scheme"><option value="https">HTTPS</option><option value="http">HTTP</option></select>
+      </label>
+      <label>Port <input name="port" type="number" min="1" max="65535" placeholder="443" style="width:6em"></label>
+      <button type="submit">Open</button>
+      <span class="tool-msg error"></span>
+    </form>
+    <p class="hint" id="web-help"></p>
+    <div id="web-slots"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Ping</h2>
+    <form id="ping-form" class="form-row tool-form" data-tool="ping">
+      <label>Host <input name="host" required placeholder="192.168.0.120" size="20" spellcheck="false"></label>
+      <label>Count <input name="count" type="number" min="1" max="20" value="4" style="width:5em"></label>
+      <button type="submit">Ping</button>
+      <button type="button" class="danger tool-stop" hidden>Stop</button>
+      <span class="tool-msg error"></span>
+    </form>
+    <pre class="tool-out" hidden></pre>
+  </section>
+
+  <section class="panel">
+    <h2>Traceroute</h2>
+    <form id="trace-form" class="form-row tool-form" data-tool="traceroute">
+      <label>Host <input name="host" required placeholder="10.1.2.3" size="20" spellcheck="false"></label>
+      <label>Max hops <input name="hops" type="number" min="1" max="30" value="20" style="width:5em"></label>
+      <label class="tb-check"><input type="checkbox" name="names"> Look up names</label>
+      <button type="submit">Trace</button>
+      <button type="button" class="danger tool-stop" hidden>Stop</button>
+      <span class="tool-msg error"></span>
+    </form>
+    <pre class="tool-out" hidden></pre>
+  </section>
+
+  <section class="panel">
+    <h2>Is a TCP port open?</h2>
+    <form id="tcp-form" class="form-row tool-form">
+      <label>Host <input name="host" required placeholder="192.168.0.120" size="20" spellcheck="false"></label>
+      <label>Port <input name="port" type="number" min="1" max="65535" required placeholder="22" style="width:6em"></label>
+      <button type="submit">Check</button>
+      <span class="tool-msg error"></span>
+    </form>
+    <div id="tcp-result" class="tool-result" hidden></div>
+  </section>
+  <p class="hint">Everything here runs from this box, so it shows what the box can reach, not your computer.</p>
+</main>
+
+<footer class="muted" id="footer"></footer>
+<script src="common.js"></script>
+<script src="tools.js"></script>
+</body>
+</html>

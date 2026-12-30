@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import time
@@ -72,14 +73,24 @@ def normalize(data, existing=None):
         if c and not (c.isdigit() and 0 <= int(c) <= 17):
             raise TargetError("cipher suite must be 0-17")
         t["cipher"] = c
-        pw = data.get("password")
-        if pw:
-            t["password"] = str(pw)
-        elif existing and existing.get("password") and not data.get("clear_password"):
-            t["password"] = existing["password"]
+    # A saved password: IPMI hands it to ipmitool; SSH and telnet type it at
+    # the login prompt. Never sent back to the browser.
+    pw = data.get("password")
+    if pw:
+        if len(str(pw)) > 128 or any(ord(ch) < 32 for ch in str(pw)):
+            raise TargetError("invalid password")
+        t["password"] = str(pw)
+    elif existing and existing.get("password") and not data.get("clear_password") and existing.get("kind") == kind:
+        t["password"] = existing["password"]
     if kind == "ssh":
         t["ignore_hostkey"] = bool(data.get("ignore_hostkey"))
         t["legacy"] = bool(data.get("legacy"))
+        t["use_key"] = bool(data.get("use_key"))
+        jump = str(data.get("jump") or "").strip()
+        if jump:
+            if not re.match(r"^[0-9a-f]{8}$", jump) or (existing and jump == existing.get("id")):
+                raise TargetError("pick a saved SSH connection as the jump host")
+            t["jump"] = jump
     return t
 
 
@@ -131,6 +142,7 @@ class TargetStore(object):
     def upsert(self, data, tid=None, owner=None, owner_admin=False):
         existing = self.saved.get(tid) if tid else None
         t = normalize(data, existing)
+        self._check_jump(t, tid)
         tid = tid if existing else secrets.token_hex(4)
         t["id"] = tid
         if existing:  # editing never changes who added it
@@ -144,6 +156,16 @@ class TargetStore(object):
         self.save()
         return t
 
+    def _check_jump(self, t, tid=None):
+        j = t.get("jump")
+        if not j:
+            return
+        jt = self.saved.get(j)
+        if not jt or jt["kind"] != "ssh":
+            raise TargetError("the jump host must be a saved SSH connection")
+        if j == tid or jt.get("jump") == tid and tid:
+            raise TargetError("a connection can't be its own jump host")
+
     def delete(self, tid):
         if self.saved.pop(tid, None) is not None:
             self.save()
@@ -156,6 +178,7 @@ class TargetStore(object):
             if now - created > 12 * 3600:
                 del self.temp[k]
         t = normalize(data)
+        self._check_jump(t)
         t["id"] = "tmp-" + secrets.token_hex(4)
         t["temporary"] = True
         self.temp[t["id"]] = (t, now)
@@ -233,7 +256,71 @@ def _legacy_opts():
     return opts
 
 
-def make_channel(t, state_dir, sftp=False):
+# --------------------------------------------------------------------------
+# The box's own SSH keys (for connections with "log in with this box's key")
+# --------------------------------------------------------------------------
+
+KEY_TYPES = (("ed25519", ["-t", "ed25519"]), ("rsa", ["-t", "rsa", "-b", "3072"]))
+
+
+def key_dir(state_dir):
+    return os.path.join(state_dir, "ssh-keys")
+
+
+def ensure_keys(state_dir):
+    """Create the box's keys on first use: ed25519, plus RSA for old switches
+    that only know ssh-rsa. Returns {type: public key line}."""
+    d = key_dir(state_dir)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    out = {}
+    for name, args in KEY_TYPES:
+        path = os.path.join(d, "id_" + name)
+        if not os.path.exists(path):
+            comment = "webconsole@" + os.uname().nodename
+            subprocess.run(["ssh-keygen", "-q", "-N", "", "-C", comment, "-f", path] + args,
+                           check=True, capture_output=True, timeout=60)
+        try:
+            with open(path + ".pub") as f:
+                out[name] = f.read().strip()
+        except OSError:
+            pass
+    return out
+
+
+def _ssh_opts(t, state_dir):
+    """ssh options for a connection; shared by the connection itself and by
+    the ssh that reaches it through a jump host."""
+    argv = ["-p", str(t["port"]), "-o", "ConnectTimeout=15"]
+    if t.get("ignore_hostkey"):
+        argv += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                 "-o", "LogLevel=ERROR"]
+    else:
+        argv += ["-o", "StrictHostKeyChecking=accept-new",
+                 "-o", "UserKnownHostsFile=%s" % os.path.join(state_dir, "known_hosts")]
+    if t.get("legacy"):
+        argv += _legacy_opts()
+    if t.get("use_key"):
+        try:
+            ensure_keys(state_dir)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        for name, _ in KEY_TYPES:
+            argv += ["-i", os.path.join(key_dir(state_dir), "id_" + name)]
+        argv += ["-o", "IdentitiesOnly=yes"]
+    return argv
+
+
+def login_creds(t, jump=None):
+    """What the output watcher may type at login prompts."""
+    creds = []
+    if t.get("password") and t["kind"] in ("ssh", "telnet"):
+        creds.append({"user": t.get("user", ""), "host": t["host"], "password": t["password"], "main": True})
+    if jump and jump.get("password"):
+        creds.append({"user": jump.get("user", ""), "host": jump["host"], "password": jump["password"]})
+    return creds
+
+
+def make_channel(t, state_dir, sftp=False, jump=None):
     kind = t["kind"]
     if kind == "ipmi":
         argv, extra = _ipmi_base(t)
@@ -247,16 +334,12 @@ def make_channel(t, state_dir, sftp=False):
         return PtyChannel("ipmi", argv, child_env(state_dir, extra), break_seq=brk, quit_seq=b"\r~.")
     if kind == "ssh":
         # -e none: no "~." style escapes, so every key goes to the device
-        argv = ["ssh", "-e", "none", "-p", str(t["port"]), "-o", "ServerAliveInterval=30",
-                "-o", "ConnectTimeout=15"]
-        if t.get("ignore_hostkey"):
-            argv += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-                     "-o", "LogLevel=ERROR"]
-        else:
-            argv += ["-o", "StrictHostKeyChecking=accept-new",
-                     "-o", "UserKnownHostsFile=%s" % os.path.join(state_dir, "known_hosts")]
-        if t.get("legacy"):
-            argv += _legacy_opts()
+        argv = ["ssh", "-e", "none", "-o", "ServerAliveInterval=30"] + _ssh_opts(t, state_dir)
+        if jump:
+            # Our own ProxyCommand rather than -J, so the jump host gets its
+            # own host key, algorithm and key settings too.
+            hop = ["ssh"] + _ssh_opts(jump, state_dir) + ["-W", "[%h]:%p", "-l", jump["user"], "--", jump["host"]]
+            argv += ["-o", "ProxyCommand=" + " ".join(shlex.quote(a) for a in hop)]
         cpath = None
         if sftp:
             # The file browser reuses this login through a private master socket.

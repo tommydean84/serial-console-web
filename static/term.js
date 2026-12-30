@@ -29,6 +29,7 @@
     scrollback: 20000,
     cursorBlink: true,
     convertEol: false,
+    allowProposedApi: true,   // search highlights use decorations
     theme: { background: "#0b0e14", foreground: "#d8dee9", cursor: "#88c0d0" }
   });
   var fit = new FitAddon.FitAddon();
@@ -77,6 +78,9 @@
 
   // ---------------------------------------------------------------- Save log, scripts
   var T = window.WCTools;
+  var search = T.attachSearch(term, $("terminal"));
+  if (search) $("btn-find").addEventListener("click", function () { search.open(); });
+  else $("btn-find").hidden = true;
   var transcript = new T.Transcript();
   var logKey = targetId ? "t:" + targetId : portId;
   T.bindNameBox($("logname"), logKey);
@@ -120,6 +124,31 @@
     }).catch(function (e) { flash(e.message, false, "error"); });
   }
   function enterSeq() { return opts.enter === "crlf" ? "\r\n" : opts.enter === "lf" ? "\n" : "\r"; }
+
+  // Snippets: one line goes out at once, several like a script.
+  function sendSnippet(lines, name) {
+    if (myRole !== "control") { flash("Take control first: this tab is read-only.", false, "error"); return; }
+    if (script) { flash("A script is still running.", false, "error"); return; }
+    if (lines.length === 1) { sendBytes(enc.encode(lines[0] + enterSeq())); term.focus(); return; }
+    scriptUI(true, name + ": 0/" + lines.length);
+    script = T.runLines(lines, opts.lineDelay, function (line) {
+      if (!(ws && ws.readyState === 1 && myRole === "control")) return false;
+      sendBytes(enc.encode(line + enterSeq()));
+    }, function (n, total) {
+      $("script-progress").textContent = name + ": " + n + "/" + total;
+    }, function (err) {
+      script = null;
+      scriptUI(false);
+      if (err) flash("Snippet " + err + ".", false, "error");
+      term.focus();
+    });
+  }
+  if (window.WCSnippets) {
+    window.WCSnippets.attach($("snippets-holder"), sendSnippet, function () { term.focus(); });
+    $("btn-autoreply").addEventListener("click", function () {
+      if (session && session.console_id) window.WCSnippets.editReplies(session.console_id, portId, function () { term.focus(); });
+    });
+  }
 
   // ---------------------------------------------------------------- UI state
   var noticeTimer = null;
@@ -186,6 +215,8 @@
       if (!session.supports_lines) $("lines-group").hidden = true;
       $("power-group").hidden = session.kind !== "ipmi";
       $("xfer-group").hidden = !session.xfer_ok;
+      $("btn-autoreply").hidden = !session.console_id || !window.WCSnippets;
+      $("btn-autoreply").textContent = "Auto-replies" + (session.auto_replies ? " (" + session.auto_replies + ")" : "");
       if (session.kind === "ipmi") $("btn-break").title = "Send BREAK over SOL (ipmitool ~B)";
       if (session.kind === "telnet") $("btn-break").title = "Send a telnet BREAK";
     }

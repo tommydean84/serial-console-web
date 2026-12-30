@@ -77,6 +77,7 @@
     var meta = WC().meta;
     box.innerHTML = targets.map(function (t) {
       var addr = (t.user ? t.user + "@" : "") + t.host + (t.port !== DEFAULT_PORT[t.kind] ? ":" + t.port : "");
+      var via = t.jump ? targets.filter(function (x) { return x.id === t.jump; })[0] : null;
       var sessions = t.sessions || [];
       var state, actions = "";
       var ri = reachInfo(t);
@@ -96,6 +97,9 @@
       } else {
         state = "";
         actions += '<button data-act="open"' + off + '>' + (t.kind === "ipmi" ? "Console" : "Connect") + "</button>";
+      }
+      if (t.kind === "ipmi" && meta.webproxy) {
+        actions += '<button data-act="web" class="secondary"' + off + ' title="Open the BMC\u2019s web page through this box">Web</button>';
       }
       if (t.kind === "ipmi") {
         actions += off ? '<button class="secondary"' + off + '>Power</button>' :
@@ -121,6 +125,9 @@
             (WC().selected[key] ? " checked" : "") + ' title="Select for Open selected together"> ' +
             '<span class="badge kind-' + t.kind + '">' + KIND_LABEL[t.kind] + "</span> " + esc(t.name) +
             " <code>" + esc(addr) + "</code>" +
+            (t.jump ? ' <span class="muted via">via ' + esc(via ? via.name : "a deleted jump host") + "</span>" : "") +
+            (t.has_password && t.kind !== "ipmi" ? ' <span class="badge" title="The saved password is typed at the login prompt">auto-login</span>' : "") +
+            (t.use_key ? ' <span class="badge" title="Logs in with this box\u2019s SSH key">key</span>' : "") +
             (t.can_edit === false ? ' <span class="badge" title="Added by an administrator. Only administrators can edit or delete it.">admin</span>' : "") +
             "</div>" +
           (t.notes ? '<div class="port-sub target-notes">' + esc(t.notes) + "</div>" : "") +
@@ -175,6 +182,7 @@
     if (menu) menu.open = false;
     if (act === "open") openTerminal(t.id, "control");
     else if (act === "view") openTerminal(t.id, "view");
+    else if (act === "web") window.WCOpenWeb("https", t.host, 443, t.name);
     else if (act === "takeover") {
       if (ev.target.closest("[data-ask]") || confirm("Take control of " + t.name + "? The current user becomes read-only.")) openTerminal(t.id, "takeover");
     } else if (act === "power") {
@@ -203,9 +211,43 @@
     form.port.placeholder = DEFAULT_PORT[kind];
     form.user.placeholder = kind === "ipmi" ? "ADMIN" : kind === "ssh" ? "admin" : "(optional)";
     Array.prototype.forEach.call(form.querySelectorAll("[data-kind]"), function (el) {
-      el.hidden = el.getAttribute("data-kind") !== kind;
+      el.hidden = el.getAttribute("data-kind").split(" ").indexOf(kind) < 0;
     });
   }
+
+  // Jump host: any other saved SSH connection.
+  function fillJump(t) {
+    var opts = targets.filter(function (x) { return x.kind === "ssh" && (!t || x.id !== t.id); });
+    form.jump.innerHTML = '<option value="">None: connect straight from this box</option>' + opts.map(function (x) {
+      return '<option value="' + esc(x.id) + '">' + esc(x.name) + " (" + esc(x.user + "@" + x.host) + ")</option>";
+    }).join("");
+    form.jump.value = t && t.jump ? t.jump : "";
+    if (t && t.jump && form.jump.value !== t.jump) form.jump.value = "";
+  }
+
+  // The box's public SSH keys, to add to a device's authorized_keys.
+  $("show-sshkey").addEventListener("click", function (ev) {
+    ev.preventDefault();
+    var box = $("sshkey-box");
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.textContent = "Loading\u2026";
+    api("GET", "api/sshkey").then(function (d) {
+      var k = d.keys || {};
+      box.innerHTML = '<p class="hint">Add one of these lines to the device\u2019s <code>~/.ssh/authorized_keys</code> (or its SSH user settings), then tick \u201cLog in with this box\u2019s SSH key\u201d. Old switches that only know ssh-rsa need the RSA one. Everyone who can use this box can log in with it.</p>' +
+        ["ed25519", "rsa"].filter(function (n) { return k[n]; }).map(function (n) {
+          return '<div class="sshkey"><b>' + n.toUpperCase() + '</b> <button type="button" class="secondary" data-copy="' + esc(k[n]) + '">Copy</button><code>' + esc(k[n]) + "</code></div>";
+        }).join("");
+    }).catch(function (e) { box.innerHTML = '<span class="error">' + esc(e.message) + "</span>"; });
+  });
+  $("sshkey-box").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-copy]");
+    if (!b) return;
+    var text = b.getAttribute("data-copy");
+    var done = function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, function () {});
+    else { var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) {} ta.remove(); }
+  });
 
   // Notes box grows to fit its text, so long preset notes are readable without scrolling.
   function growNotes() {
@@ -226,10 +268,13 @@
       form.port.value = t.port !== DEFAULT_PORT[t.kind] ? t.port : "";
       form.ignore_hostkey.checked = !!t.ignore_hostkey;
       form.legacy.checked = !!t.legacy;
+      form.use_key.checked = !!t.use_key;
       form.password.placeholder = t.has_password ? "(saved; leave empty to keep)" : "ask each time";
     } else {
       form.password.placeholder = "ask each time";
     }
+    fillJump(t);
+    $("sshkey-box").hidden = true;
     syncKind();
     $("preset-row").hidden = !!t || !presets.length;
     form.querySelector('[data-act="connect"]').hidden = !!t;
@@ -245,7 +290,8 @@
     });
     d.ignore_hostkey = form.ignore_hostkey.checked;
     d.legacy = form.legacy.checked;
-    if (d.kind !== "ipmi") delete d.password;
+    d.use_key = form.use_key.checked;
+    d.jump = d.kind === "ssh" ? form.jump.value : "";
     return d;
   }
 
@@ -302,12 +348,54 @@
     form.notes.value = p.notes || "";
     form.ignore_hostkey.checked = !!p.ignore_hostkey;
     form.legacy.checked = !!p.legacy;
+    form.use_key.checked = !!p.use_key;
     syncKind();
     growNotes();
     (p.host ? form.password : form.host).focus();
   });
   $("target-cancel").addEventListener("click", function () { form.hidden = true; });
   $("new-target").addEventListener("click", function () { showForm(null); });
+
+  // ------------------------------------------------------------- quick connect
+  // "user@host", "host:port" or "user@host:port", not saved (recent ones are
+  // remembered in this browser for the drop-down).
+  var QUICK = "webconsole.quick";
+  function quickRecent() { try { return JSON.parse(localStorage.getItem(QUICK)) || []; } catch (e) { return []; } }
+  function fillRecent() {
+    $("quick-recent").innerHTML = quickRecent().map(function (r) { return '<option value="' + esc(r.addr) + '">' + esc(KIND_LABEL[r.kind] || r.kind) + "</option>"; }).join("");
+  }
+  function parseQuick(text) {
+    var m = /^\s*(?:([^@\s]+)@)?(\[[0-9a-fA-F:.]+\]|[^@:\s]+)(?::(\d+))?\s*$/.exec(text || "");
+    if (!m) return null;
+    return { user: m[1] || "", host: m[2].replace(/^\[|\]$/g, ""), port: m[3] || "" };
+  }
+  $("quick-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = this, kind = f.kind.value, msg = $("quick-msg");
+    msg.textContent = "";
+    var a = parseQuick(f.addr.value);
+    if (!a) { msg.textContent = "Type host, user@host or user@host:port"; return; }
+    if (!a.user && kind !== "telnet") {
+      var u = prompt((kind === "ipmi" ? "BMC user" : "User") + " for " + a.host + ":", kind === "ipmi" ? "ADMIN" : "");
+      if (!u) return;
+      a.user = u.trim();
+    }
+    api("POST", "api/connect", { kind: kind, host: a.host, port: a.port, user: a.user }).then(function (r) {
+      var addr = (a.user ? a.user + "@" : "") + a.host + (a.port ? ":" + a.port : "");
+      var list = quickRecent().filter(function (x) { return !(x.addr === addr && x.kind === kind); });
+      list.unshift({ addr: addr, kind: kind });
+      try { localStorage.setItem(QUICK, JSON.stringify(list.slice(0, 10))); localStorage.setItem(QUICK + ".kind", kind); } catch (e) {}
+      fillRecent();
+      openTerminal(r.target.id, "control");
+    }).catch(function (e) { msg.textContent = e.message; });
+  });
+  $("quick-form").addr.addEventListener("input", function () {
+    // picking a recent entry also picks its type
+    var v = this.value, hit = quickRecent().filter(function (x) { return x.addr === v; })[0];
+    if (hit) $("quick-form").kind.value = hit.kind;
+  });
+  try { if (localStorage.getItem(QUICK + ".kind")) $("quick-form").kind.value = localStorage.getItem(QUICK + ".kind"); } catch (e) {}
+  fillRecent();
 
   window.WCTargets = {
     start: function () {

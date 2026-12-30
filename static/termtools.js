@@ -121,8 +121,76 @@
     };
   }
 
+
+  // Find in the scrollback (xterm search addon): a small bar over the terminal.
+  // Ctrl+Shift+F opens it, Enter / Shift+Enter step through matches, Esc closes.
+  var FIND_DECO = { matchBackground: "#6b5420", matchBorder: "#6b5420", matchOverviewRuler: "#d9a441",
+                    activeMatchBackground: "#d9a441", activeMatchBorder: "#ffffff", activeMatchColorOverviewRuler: "#ffffff" };
+  function attachSearch(term, host) {
+    if (!window.SearchAddon) return null;
+    var addon = new window.SearchAddon.SearchAddon({ highlightLimit: 2000 });
+    term.loadAddon(addon);
+    var bar = document.createElement("div");
+    bar.className = "find-bar";
+    bar.hidden = true;
+    bar.innerHTML = '<input class="find-q" placeholder="Find in scrollback" spellcheck="false">' +
+      '<span class="find-count"></span>' +
+      '<button type="button" class="secondary find-prev" title="Previous match (Shift+Enter)">&uarr;</button>' +
+      '<button type="button" class="secondary find-next" title="Next match (Enter)">&darr;</button>' +
+      '<label class="tb-check" title="Match case"><input type="checkbox" class="find-case"> Aa</label>' +
+      '<label class="tb-check" title="Regular expression"><input type="checkbox" class="find-re"> .*</label>' +
+      '<button type="button" class="secondary find-close" title="Close (Esc)">&times;</button>';
+    host.appendChild(bar);
+    var q = bar.querySelector(".find-q"), count = bar.querySelector(".find-count");
+    function opts(incremental) {
+      return { caseSensitive: bar.querySelector(".find-case").checked, regex: bar.querySelector(".find-re").checked,
+               incremental: !!incremental, decorations: FIND_DECO };
+    }
+    function find(back, incremental) {
+      if (!q.value) { addon.clearDecorations(); count.textContent = ""; return; }
+      var ok;
+      try { ok = back ? addon.findPrevious(q.value, opts()) : addon.findNext(q.value, opts(incremental)); }
+      catch (e) { ok = false; }
+      if (!ok) count.textContent = "no matches";
+    }
+    addon.onDidChangeResults(function (e) {
+      if (!q.value) { count.textContent = ""; return; }
+      count.textContent = !e.resultCount ? "no matches" : e.resultIndex < 0 ? e.resultCount + "+ matches" :
+        (e.resultIndex + 1) + " of " + e.resultCount;
+    });
+    function close() {
+      bar.hidden = true;
+      addon.clearDecorations();
+      term.focus();
+    }
+    function open() {
+      bar.hidden = false;
+      var sel = term.getSelection();
+      if (sel && sel.indexOf("\n") < 0) q.value = sel;
+      q.focus();
+      q.select();
+      if (q.value) find(false, true);
+    }
+    q.addEventListener("input", function () { find(false, true); });
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); find(e.shiftKey); }
+      else if (e.key === "Escape") { e.preventDefault(); close(); }
+    });
+    bar.querySelector(".find-next").addEventListener("click", function () { find(false); });
+    bar.querySelector(".find-prev").addEventListener("click", function () { find(true); });
+    bar.querySelector(".find-close").addEventListener("click", close);
+    Array.prototype.forEach.call(bar.querySelectorAll("input[type=checkbox]"), function (c) {
+      c.addEventListener("change", function () { find(false, true); q.focus(); });
+    });
+    term.attachCustomKeyEventHandler(function (e) {
+      if (e.type === "keydown" && e.ctrlKey && e.shiftKey && (e.key === "F" || e.key === "f")) { open(); return false; }
+      return true;
+    });
+    return { open: open, close: close };
+  }
+
   window.WCTools = {
     Transcript: Transcript, defaultName: defaultName, cleanName: cleanName, bindNameBox: bindNameBox,
-    download: download, readScript: readScript, runLines: runLines
+    download: download, readScript: readScript, runLines: runLines, attachSearch: attachSearch
   };
 })();

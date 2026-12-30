@@ -22,15 +22,15 @@ import urllib.parse
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, auth, netctl, scanner, sftp, share, system
+from . import __version__, auth, autoreply, netctl, nettools, scanner, sftp, share, snippets, system, webproxy
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
     PortBusy, SerialError, SerialSettings, list_ports, resolve_port,
 )
 from .targets import (
-    POWER_ACTIONS, TargetError, TargetStore, ipmi_command, make_channel, may_change, public,
-    session_key,
+    POWER_ACTIONS, TargetError, TargetStore, ensure_keys, ipmi_command, login_creds, make_channel,
+    may_change, public, session_key,
 )
 
 log = logging.getLogger("webconsole")
@@ -90,6 +90,13 @@ class Config(object):
         self.enable_scan = env_bool("WEBCONSOLE_ENABLE_SCAN", True)
         self.share_dir = os.environ.get("WEBCONSOLE_SHARE_DIR", "") or os.path.join(self.state_dir, "share")
         self.tftp_port = int(os.environ.get("WEBCONSOLE_TFTP_PORT", "69"))
+        # Device web pages through the box: lighttpd serves HTTPS on
+        # WEBPROXY_PORT.. (one port per slot) and passes them to the backend
+        # on WEBPROXY_BACKEND_PORT.. (see the lighttpd config).
+        self.enable_webproxy = env_bool("WEBCONSOLE_ENABLE_WEBPROXY", True)
+        self.webproxy_slots = max(1, min(32, int(os.environ.get("WEBCONSOLE_WEBPROXY_SLOTS", "8"))))
+        self.webproxy_port = int(os.environ.get("WEBCONSOLE_WEBPROXY_PORT", "8101"))
+        self.webproxy_backend_port = int(os.environ.get("WEBCONSOLE_WEBPROXY_BACKEND_PORT", "18101"))
 
     def aliases(self):
         try:
@@ -168,7 +175,8 @@ REQUEST_TIMEOUT = 60
 
 
 class Session(object):
-    def __init__(self, hub, key, label, channel, device=None, settings=None, target=None):
+    def __init__(self, hub, key, label, channel, device=None, settings=None, target=None,
+                 console_id=None, creds=None):
         self.hub = hub
         self.cfg = hub.cfg
         self.key = key
@@ -188,6 +196,10 @@ class Session(object):
         self.pending = collections.OrderedDict()  # request id -> requesting Client
         self.sftp = None  # file browser channel, opened on first use
         self.xfer = None  # XMODEM/YMODEM/ZMODEM transfer in progress
+        # auto-replies (and the saved-password login) for this console
+        self.console_id = console_id
+        rules = hub.autoreplies.get(console_id) if console_id else []
+        self.watcher = autoreply.Watcher(self.kind, creds=creds, rules=rules) if (rules or creds) else None
 
     @property
     def controller(self):
@@ -255,6 +267,35 @@ class Session(object):
         for c in list(self.clients):
             if not c.ws.closed:
                 asyncio.ensure_future(self._safe_send(c, data))
+        if self.watcher is not None:
+            try:
+                replies = self.watcher.feed(data, self.controller is not None)
+            except Exception as e:  # never let a rule break the console
+                log.warning("auto-reply on %s: %s", self.label, e)
+                replies = []
+            for reply, note in replies:
+                asyncio.get_event_loop().call_later(0.15, lambda r=reply, n=note: asyncio.ensure_future(self._auto_send(r, n)))
+
+    def set_rules(self, rules):
+        if self.watcher is None:
+            if not rules:
+                return
+            self.watcher = autoreply.Watcher(self.kind, rules=rules)
+        else:
+            self.watcher.set_rules(rules)
+
+    async def _auto_send(self, data, note):
+        if self.closed:
+            return
+        if data and self.xfer is None:
+            try:
+                await self.write(data)
+            except (SerialError, ChannelError, OSError) as e:
+                log.warning("auto-reply on %s: %s", self.label, e)
+                return
+        if note:
+            log.info("%s: %s", self.label, note)
+            await self.broadcast_status(note)
 
     async def _safe_send(self, c, data):
         try:
@@ -436,6 +477,8 @@ class Session(object):
             "key": self.key,
             "xfer_ok": self.kind == "serial" and self.hub.share is not None,
             "sftp": bool(getattr(self.channel, "control_path", None)),
+            "console_id": self.console_id,
+            "auto_replies": len(self.watcher.rules) if self.watcher else 0,
         }
         if self.settings is not None:
             st["settings"] = self.settings.as_dict()
@@ -585,6 +628,8 @@ class Hub(object):
         self.targets = TargetStore(os.path.join(cfg.state_dir, "targets.json"))
         self.scanner = scanner.Scanner()
         self.saved_scans = scanner.SavedScans(os.path.join(cfg.state_dir, "scans.json"))
+        self.autoreplies = autoreply.AutoReplyStore(os.path.join(cfg.state_dir, "autoreplies.json"))
+        self.snippets = snippets.SnippetStore(os.path.join(cfg.state_dir, "snippets.json"))
         self.share = None
         if cfg.enable_share:
             try:
@@ -648,6 +693,7 @@ async def api_meta(request):
         "allow_takeover": cfg.allow_takeover, "allow_view": cfg.allow_view,
         "targets": cfg.enable_targets,
         "net": cfg.enable_net,
+        "webproxy": bool(request.app.get("webproxy")),
         "tools": {t: bool(shutil.which(t)) for t in ("ipmitool", "ssh", "telnet", "nmcli")},
     })
 
@@ -665,7 +711,7 @@ async def _body(request):
 
 
 PRESET_KEYS = ("group", "name", "kind", "host", "port", "user", "ipmi_iface", "cipher", "notes",
-               "ignore_hostkey", "legacy")
+               "ignore_hostkey", "legacy", "use_key")
 
 
 def load_presets(cfg):
@@ -802,6 +848,94 @@ async def api_target_ipmi(request):
     user, ip = client_identity(request, hub.cfg)
     log.info("%s@%s ipmi %s %s -> %s", user, ip, t["host"], " ".join(args), rc)
     return web.json_response({"ok": rc == 0, "output": out})
+
+
+async def api_sshkey(request):
+    """The box's public SSH keys (made on first use), to paste into a device's
+    authorized_keys."""
+    hub = request.app["hub"]
+    try:
+        keys = await asyncio.get_event_loop().run_in_executor(None, ensure_keys, hub.cfg.state_dir)
+    except Exception as e:
+        return _json_error("cannot create the box's SSH key: %s" % e, 500)
+    return web.json_response({"keys": keys})
+
+
+def _console_rules_access(request, cid):
+    """(can_edit, error) for the auto-replies of console cid."""
+    hub = request.app["hub"]
+    if cid.startswith("t:"):
+        t = hub.targets.saved.get(cid[2:])
+        if not t:
+            return False, "Save the connection first: auto-replies belong to a saved connection."
+        if not may_change(t, (auth.session_of(request) or {}).get("admin")):
+            return False, "Only administrators can change auto-replies on connections an administrator added."
+        return True, None
+    if cid.startswith("port:") and 5 < len(cid) <= 200 and "/" not in cid:
+        return True, None
+    return False, "unknown console"
+
+
+async def api_autoreplies(request):
+    hub = request.app["hub"]
+    cid = request.query.get("console", "")
+    can_edit, err = _console_rules_access(request, cid)
+    if request.method == "GET":
+        return web.json_response({"rules": hub.autoreplies.get(cid), "can_edit": can_edit, "reason": err})
+    if not can_edit:
+        return _json_error(err, 403)
+    data = await _body(request)
+    try:
+        rules = hub.autoreplies.set(cid, data.get("rules") or [])
+    except ValueError as e:
+        return _json_error(str(e))
+    except OSError as e:
+        return _json_error("cannot save: %s" % e, 500)
+    for sess in list(hub.sessions.values()):
+        if sess.console_id == cid:
+            sess.set_rules(rules)
+            await sess.broadcast_status()
+    user, ip = client_identity(request, hub.cfg)
+    log.info("%s@%s saved %d auto-replies for %s", user, ip, len(rules), cid)
+    return web.json_response({"rules": rules})
+
+
+async def api_snippets(request):
+    hub = request.app["hub"]
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
+    return web.json_response({"snippets": [dict(x, can_edit=may_change(x, is_admin)) for x in hub.snippets.list()]})
+
+
+async def api_snippet_save(request):
+    hub = request.app["hub"]
+    data = await _body(request)
+    sid = request.match_info.get("sid")
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
+    user, ip = client_identity(request, hub.cfg)
+    old = hub.snippets.items.get(sid) if sid else None
+    if sid and not old:
+        return _json_error("That snippet no longer exists.", 404)
+    if old and not may_change(old, is_admin):
+        return _json_error("Only administrators can change snippets an administrator added.", 403)
+    try:
+        sn = hub.snippets.upsert(data, sid, owner=user, owner_admin=is_admin)
+    except snippets.SnippetError as e:
+        return _json_error(str(e))
+    except OSError as e:
+        return _json_error("cannot save: %s" % e, 500)
+    log.info("%s@%s saved snippet %s", user, ip, sn["name"])
+    return web.json_response({"snippet": dict(sn, can_edit=True)})
+
+
+async def api_snippet_delete(request):
+    hub = request.app["hub"]
+    sn = hub.snippets.items.get(request.match_info["sid"])
+    if not sn:
+        return _json_error("That snippet no longer exists.", 404)
+    if not may_change(sn, bool((auth.session_of(request) or {}).get("admin"))):
+        return _json_error("Only administrators can delete snippets an administrator added.", 403)
+    hub.snippets.delete(sn["id"])
+    return web.json_response({"ok": True})
 
 
 def _connected_clients(request):
@@ -1005,9 +1139,15 @@ async def ws_handler(request):
             return await fail("That saved connection no longer exists.")
         key = session_key(t) or "conn:" + secrets.token_hex(6)
         name = t.get("name") or t["host"]
+        jump = None
+        if t.get("jump"):
+            jump = hub.targets.get(t["jump"])
+            if not jump or jump.get("kind") != "ssh":
+                return await fail("The jump host saved with %s no longer exists. Edit the connection and pick another." % name)
 
         def factory():
-            return Session(hub, key, name, make_channel(t, cfg.state_dir, sftp=cfg.enable_sftp), target=t)
+            return Session(hub, key, name, make_channel(t, cfg.state_dir, sftp=cfg.enable_sftp, jump=jump), target=t,
+                           console_id=None if t.get("temporary") else "t:" + t["id"], creds=login_creds(t, jump))
         desc = "%s %s" % (t["kind"], t["host"])
     else:
         port_id = q.get("port", "")
@@ -1026,7 +1166,7 @@ async def ws_handler(request):
         def factory():
             return Session(hub, key, name,
                            SerialChannel(device, settings, use_uucp_locks=cfg.uucp_locks),
-                           device=device, settings=settings)
+                           device=device, settings=settings, console_id=autoreply.serial_console_id(device))
         desc = "%s (%s)" % (device, settings.short())
 
     async with hub.lock:
@@ -1269,6 +1409,93 @@ async def api_scan_cancel(request):
     _, sc = _scan_guard(request)
     sc.cancel()
     return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------- tools: ping, traceroute, port check
+_tools_running = collections.Counter()
+
+
+async def api_tool_run(request):
+    """ping / traceroute, streamed back as plain text while it runs."""
+    hub = request.app["hub"]
+    tool = request.match_info["tool"]
+    data = await _body(request)
+    user, ip = client_identity(request, hub.cfg)
+    try:
+        argv = nettools.command(tool, data)
+    except nettools.ToolError as e:
+        return _json_error(str(e))
+    if _tools_running[user] >= 2 or sum(_tools_running.values()) >= nettools.MAX_RUNNING:
+        return _json_error("Too many tools running at once. Wait for one to finish.", 429)
+    log.info("%s@%s ran %s", user, ip, " ".join(argv))
+    resp = web.StreamResponse(headers={"Content-Type": "text/plain; charset=utf-8", "X-Accel-Buffering": "no"})
+    await resp.prepare(request)
+
+    async def write(chunk):
+        await resp.write(chunk)
+    _tools_running[user] += 1
+    try:
+        await write(("$ %s\n" % " ".join(argv)).encode())
+        rc = await nettools.run_command(argv, write)
+        if rc and tool == "ping":
+            await write(b"\n(no reply)\n" if rc == 1 else b"")
+    except (ConnectionResetError, asyncio.CancelledError):
+        raise
+    except OSError as e:
+        await write(("cannot run %s: %s\n" % (argv[0], e.strerror or e)).encode())
+    finally:
+        _tools_running[user] -= 1
+        if _tools_running[user] <= 0:
+            del _tools_running[user]
+    await resp.write_eof()
+    return resp
+
+
+async def api_tool_tcp(request):
+    hub = request.app["hub"]
+    data = await _body(request)
+    user, ip = client_identity(request, hub.cfg)
+    try:
+        res = await nettools.tcp_check(data)
+    except nettools.ToolError as e:
+        return _json_error(str(e))
+    log.info("%s@%s port check %s:%s -> %s", user, ip, data.get("host"), data.get("port"), res["state"])
+    return web.json_response(res)
+
+
+# ---------------------------------------------------------------- device web pages through the box
+def _webproxy(request):
+    wp = request.app.get("webproxy")
+    if wp is None:
+        raise web.HTTPNotFound(text=json.dumps({"error": "Web pages through the box are turned off on this server."}),
+                               content_type="application/json")
+    return wp
+
+
+async def api_webproxy(request):
+    wp = _webproxy(request)
+    return web.json_response({"slots": wp.list(), "error": wp.error, "idle_minutes": webproxy.IDLE // 60})
+
+
+async def api_webproxy_open(request):
+    wp = _webproxy(request)
+    data = await _body(request)
+    user, ip = client_identity(request, request.app["hub"].cfg)
+    try:
+        slot = await wp.open(data.get("scheme"), data.get("host"), data.get("port"), str(data.get("label") or ""), user)
+    except webproxy.ProxyError as e:
+        return _json_error(str(e))
+    log.info("%s@%s opened the web page of %s on slot %d (port %d)", user, ip, slot.origin(), slot.n, slot.public_port)
+    return web.json_response({"slot": slot.info()})
+
+
+async def api_webproxy_close(request):
+    wp = _webproxy(request)
+    try:
+        n = int(request.match_info["n"])
+    except ValueError:
+        return _json_error("bad slot")
+    return web.json_response({"closed": wp.close(n)})
 
 
 # ---------------------------------------------------------------- file share (TFTP / HTTP / XMODEM)
@@ -1609,6 +1836,13 @@ def make_app(cfg=None):
     r.add_delete("/api/targets/{tid}", api_target_delete)
     r.add_post("/api/targets/{tid}/{op}", api_target_ipmi)
     r.add_post("/api/connect", api_connect)
+    r.add_get("/api/sshkey", api_sshkey)
+    r.add_get("/api/autoreplies", api_autoreplies)
+    r.add_get("/api/snippets", api_snippets)
+    r.add_post("/api/snippets", api_snippet_save)
+    r.add_put("/api/snippets/{sid}", api_snippet_save)
+    r.add_delete("/api/snippets/{sid}", api_snippet_delete)
+    r.add_put("/api/autoreplies", api_autoreplies)
     r.add_get("/api/net", api_net)
     r.add_post("/api/net/{iface}", api_net_set)
     r.add_post("/api/net/{iface}/scan", api_net_scan)
@@ -1626,6 +1860,11 @@ def make_app(cfg=None):
     r.add_post("/api/scans", api_saved_scan_save)
     r.add_put("/api/scans/{sid}", api_saved_scan_save)
     r.add_delete("/api/scans/{sid}", api_saved_scan_delete)
+    r.add_post("/api/tools/tcp", api_tool_tcp)
+    r.add_post("/api/tools/{tool:ping|traceroute}", api_tool_run)
+    r.add_get("/api/webproxy", api_webproxy)
+    r.add_post("/api/webproxy", api_webproxy_open)
+    r.add_delete("/api/webproxy/{n}", api_webproxy_close)
     r.add_get("/api/share", api_share)
     r.add_post("/api/share/settings", api_share_settings)
     r.add_post("/api/share/upload", api_share_upload)
@@ -1645,10 +1884,21 @@ def make_app(cfg=None):
         if sh:
             await sh.apply(port=cfg.tftp_port)
             app["share_watch"] = asyncio.ensure_future(sh.watch())
+        if cfg.enable_webproxy:
+            async def own():
+                return [a["ip"] for a in await _box_addresses()]
+            wp = webproxy.WebProxy(cfg, sessions, own)
+            try:
+                await wp.start()
+                app["webproxy"] = wp
+            except Exception as e:
+                log.warning("web pages through the box disabled: %s", e)
     app.on_startup.append(on_startup)
 
     async def on_shutdown(app):
         app["kicker"].cancel()
+        if app.get("webproxy"):
+            await app["webproxy"].stop()
         for s in list(app["hub"].sessions.values()):
             await s.close("Server shutting down")
     app.on_shutdown.append(on_shutdown)

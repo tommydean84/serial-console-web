@@ -44,6 +44,7 @@
         '<button class="secondary pane-save" title="Download everything this pane received since it opened or its log was restarted">Save log</button>' +
         '<button class="secondary pane-restart-log" title="Start this pane\'s log over: Save log will only include output from now on">Restart log</button>' +
         '<button class="secondary pane-clear" title="Clear this pane\'s screen">Clear</button>' +
+        '<button class="secondary pane-find" title="Find text in this pane\'s scrollback (Ctrl+Shift+F)">Find</button>' +
         '<button class="danger pane-break" title="Send BREAK (500 ms)">BREAK</button>' +
         '<button class="secondary pane-control"></button>' +
         '<button class="secondary pane-reconnect" hidden>Reconnect</button>' +
@@ -59,12 +60,15 @@
 
     this.term = new Terminal({
       fontFamily: '"DejaVu Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace',
-      fontSize: opts.font, scrollback: 10000, cursorBlink: true,
+      fontSize: opts.font, scrollback: 10000, cursorBlink: true, allowProposedApi: true,
       theme: { background: "#0b0e14", foreground: "#d8dee9", cursor: "#88c0d0" }
     });
     this.fit = new FitAddon.FitAddon();
     this.term.loadAddon(this.fit);
     this.term.open(this.q(".pane-term"));
+    this.search = T.attachSearch(this.term, this.q(".pane-term"));
+    if (this.search) this.q(".pane-find").addEventListener("click", function () { self.search.open(); });
+    else this.q(".pane-find").hidden = true;
     if (window.ResizeObserver) {
       this.resizeObs = new ResizeObserver(function () { self.refit(); });
       this.resizeObs.observe(this.q(".pane-term"));
@@ -352,6 +356,12 @@
     if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
     sendLines(lines, "Sending ", function (err) {
       if (!err) { $("cmd").value = ""; autosize(); }
+    });
+  }
+  if (window.WCSnippets) {
+    window.WCSnippets.attach($("snippets-holder"), function (lines, name) {
+      if (!targets().length) { alert("No Sync pane is in control, so there is nowhere to send the snippet."); return; }
+      sendLines(lines, name + ": ");
     });
   }
   function startScript(file) {

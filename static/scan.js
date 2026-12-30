@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var info = null, last = null, poll = null, rechecking = {};
+  var info = null, last = null, poll = null, rechecking = {}, proxyOn = false;
   var PORT_NAME = { 22: "SSH", 23: "Telnet", 80: "HTTP", 443: "HTTPS", 2200: "SSH (IBM)", 3389: "RDP", 5900: "VNC",
                     8080: "HTTP", 8443: "HTTPS" };
   var UDP_NAME = { 623: "IPMI", 67: "DHCP server", 137: "NetBIOS" };
@@ -70,7 +70,8 @@
     if (ports.indexOf(23) >= 0) b.push('<button data-do="telnet" class="secondary">Telnet</button>');
     if (udp.indexOf(623) >= 0) b.push('<button data-do="ipmi">IPMI SOL</button>');
     var web = [443, 8443, 80, 8080].filter(function (p) { return ports.indexOf(p) >= 0; })[0];
-    if (web) b.push('<a class="btn secondary" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, web)) +
+    if (web && proxyOn) b.push('<button data-do="web" data-port="' + web + '" class="secondary" title="Open its web page through this box">Web</button>');
+    else if (web) b.push('<a class="btn secondary" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, web)) +
       '" title="Opens from your computer, so it only works if your computer can reach this address">Web</a>');
     b.push('<button data-do="save" class="secondary" title="Open the New connection form filled in with this host">Save as connection</button>');
     b.push('<button data-do="recheck" class="secondary" title="Probe this host again"' + (rechecking[h.ip] ? " disabled" : "") + ">" +
@@ -85,7 +86,8 @@
     var out = h.ports.map(function (p) {
       var label = p + (PORT_NAME[p] ? " " + PORT_NAME[p] : "");
       if ([80, 443, 8080, 8443].indexOf(p) >= 0) {
-        return '<a class="badge port-badge" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, p)) + '">' + esc(label) + "</a>";
+        return proxyOn ? '<a class="badge port-badge" href="#" data-web="' + p + '" title="Open through this box">' + esc(label) + "</a>" :
+          '<a class="badge port-badge" target="_blank" rel="noopener" href="' + esc(webUrl(h.ip, p)) + '" title="Opens from your computer">' + esc(label) + "</a>";
       }
       return '<span class="badge port-badge">' + esc(label) + "</span>";
     });
@@ -176,7 +178,20 @@
     }).catch(function (e) { msg(e.message, true); });
   }
 
+  function openWeb(ip, port) {
+    var h = last && last.hosts ? last.hosts.filter(function (x) { return x.ip === ip; })[0] : null;
+    window.WCOpenWeb(port === 443 || port === 8443 ? "https" : "http", ip, port,
+                     (h && (h.hostname || h.netbios)) || ip);
+  }
   $("results").addEventListener("click", function (ev) {
+    var a = ev.target.closest("a[data-web]");
+    if (a) {
+      ev.preventDefault();
+      openWeb(a.closest("[data-ip]").getAttribute("data-ip"), +a.getAttribute("data-web"));
+      return;
+    }
+    var wb = ev.target.closest('button[data-do="web"]');
+    if (wb) { openWeb(wb.closest("[data-ip]").getAttribute("data-ip"), +wb.getAttribute("data-port")); return; }
     var b = ev.target.closest("button[data-do]");
     if (!b) return;
     var ip = b.closest("tr").getAttribute("data-ip");
@@ -277,6 +292,7 @@
   fetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (m) {
     $("who").textContent = m.user + (m.admin ? " (admin)" : "");
     $("footer").textContent = "webconsole " + m.version;
+    if (m.webproxy && !proxyOn) { proxyOn = true; render(); }
   });
   api("GET", "api/scan").then(function (d) {
     info = d;

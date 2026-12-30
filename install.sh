@@ -136,6 +136,8 @@ if command -v apt-get >/dev/null; then
     apt-get install -y -q lrzsz || true
     # MAC address vendor names for the scanner
     apt-get install -y -q ieee-data || true
+    # ping and traceroute for the Tools page
+    apt-get install -y -q iputils-ping traceroute || true
     apt-get install -y -q telnet 2>/dev/null || apt-get install -y -q inetutils-telnet || true
     # NetworkManager's DHCP-server ("shared") mode needs dnsmasq's binary only
     if command -v nmcli >/dev/null; then apt-get install -y -q dnsmasq-base || true; fi
@@ -158,6 +160,7 @@ elif command -v dnf >/dev/null; then
     dnf install -y ipmitool openssh-clients telnet iproute
     dnf install -y lrzsz || true
     dnf install -y hwdata || true
+    dnf install -y iputils traceroute || true
     # NetworkManager's DHCP-server ("shared") mode runs dnsmasq; the package
     # does not enable the standalone dnsmasq service.
     if command -v nmcli >/dev/null; then dnf install -y dnsmasq || true; fi
@@ -326,11 +329,33 @@ if command -v getenforce >/dev/null && [ "$(getenforce)" != "Disabled" ]; then
         semanage fcontext -a -t httpd_config_t "$ETC(/.*)?" 2>/dev/null || \
         semanage fcontext -m -t httpd_config_t "$ETC(/.*)?"
         restorecon -R "$PREFIX/static" "$ETC"
+        # lighttpd listens on 8101-8108 for device web pages through the box
+        semanage port -a -t http_port_t -p tcp 8101-8108 2>/dev/null || \
+            semanage port -m -t http_port_t -p tcp 8101-8108 2>/dev/null || true
     else
         chcon -R -t httpd_sys_content_t "$PREFIX/static"
         chcon -R -t httpd_config_t "$ETC"
     fi
 fi
+# Without SELinux's OK for ports 8101-8108 lighttpd wouldn't start at all, so
+# leave the web page slots out of its config then (the rest works as before).
+WEBPROXY_NOTE=
+if command -v getenforce >/dev/null && [ "$(getenforce)" != "Disabled" ] &&
+   ! { command -v semanage >/dev/null && semanage port -l 2>/dev/null | grep -E '^http_port_t' | grep -q '8101-8108'; }; then
+    for f in /etc/lighttpd/conf.d/webconsole.conf /etc/lighttpd/conf-available/50-webconsole.conf; do
+        [ -f "$f" ] && sed -i '/web page slots) ---- begin/,/through the box ---- end/d' "$f"
+    done
+    WEBPROXY_NOTE="Device web pages through the box are off: SELinux needs semanage (policycoreutils-python-utils) to allow ports 8101-8108. Install it and rerun install.sh."
+    echo "  warning: $WEBPROXY_NOTE"
+fi
+# The Tools page's ping uses unprivileged ICMP sockets (the service has no
+# raw-socket rights). systemd allows them for everyone by default; some older
+# systems don't, so allow them here.
+if [ "$(sysctl -n net.ipv4.ping_group_range 2>/dev/null | awk '{print $2}')" = "0" ]; then
+    echo 'net.ipv4.ping_group_range = 0 2147483647' > /etc/sysctl.d/60-webconsole-ping.conf
+    sysctl -q -p /etc/sysctl.d/60-webconsole-ping.conf 2>/dev/null || true
+fi
+
 # ---------------------------------------------------------------- firewall
 # firewalld (AlmaLinux default) and UFW (common on Ubuntu/Debian) are opened
 # for 80/443. A hand-written nftables/iptables ruleset is left alone; if it
@@ -342,6 +367,8 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
     # TFTP for the file share. Only answered while serving is turned on in the
     # page; replies come from port 69 itself, so no conntrack helper is needed.
     firewall-cmd -q --permanent --add-port=69/udp
+    # Device web pages through the box, one HTTPS port per slot
+    firewall-cmd -q --permanent --add-port=8101-8108/tcp
     firewall-cmd -q --reload
     FW_DONE=firewalld
 fi
@@ -351,15 +378,16 @@ if command -v ufw >/dev/null; then
     ufw allow 80/tcp comment webconsole >/dev/null
     ufw allow 443/tcp comment webconsole >/dev/null
     ufw allow 69/udp comment webconsole >/dev/null
+    ufw allow 8101:8108/tcp comment webconsole >/dev/null
     ufw status 2>/dev/null | grep -q '^Status: active' && FW_DONE=ufw
 fi
 FW_NOTE=
 if [ -z "$FW_DONE" ] && command -v nft >/dev/null &&
    nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop|hook input .*policy reject'; then
-    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (and UDP 69 for the file share's TFTP) may be blocked. Add 'tcp dport { 80, 443 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
+    FW_NOTE="nftables drops incoming traffic and isn't managed by firewalld or UFW, so ports 80/443 (plus 8101-8108 for device web pages and UDP 69 for the file share's TFTP) may be blocked. Add 'tcp dport { 80, 443, 8101-8108 } accept' and 'udp dport 69 accept' to the input chain in /etc/nftables.conf, then: systemctl reload nftables"
 elif [ -z "$FW_DONE" ] && command -v iptables >/dev/null &&
    iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT (DROP|REJECT)'; then
-    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (and UDP 69 for TFTP) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
+    FW_NOTE="iptables drops incoming traffic, so ports 80/443 (plus 8101-8108 for device web pages and UDP 69 for TFTP) may be blocked. Allow them, e.g.: iptables -I INPUT -p tcp -m multiport --dports 80,443,8101:8108 -j ACCEPT; iptables -I INPUT -p udp --dport 69 -j ACCEPT (and save them the way your system saves rules)"
 fi
 [ -n "$FW_NOTE" ] && echo "  warning: $FW_NOTE"
 
@@ -409,6 +437,7 @@ echo "Add users:   sudo usermod -aG webconsole-users <name>   (admins: wheel or 
 echo "Settings:    $ETC/webconsole.env  (then: systemctl restart webconsole)"
 echo "Logs:        journalctl -u webconsole -f ; session logs in /var/log/webconsole"
 if [ -n "$FW_NOTE" ]; then echo "Firewall:    $FW_NOTE"; fi
+if [ -n "$WEBPROXY_NOTE" ]; then echo "Web pages:   $WEBPROXY_NOTE"; fi
 if [ -n "$PI_MODEL" ]; then
     echo "Raspberry Pi: USB serial adapters work as on any PC. To also use the GPIO UART"
     echo "(3.3 V only), see 'Raspberry Pi' in $PREFIX/README.md."

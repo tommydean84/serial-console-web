@@ -59,9 +59,12 @@
     <button id="btn-save" class="secondary" title="Download everything received since this tab opened or the log was restarted">Save log</button>
     <button id="btn-restart-log" class="secondary" title="Start the log over: Save log will only include output from now on">Restart log</button>
     <button id="btn-clear" class="secondary" title="Clear the screen (the log isn't affected)">Clear screen</button>
+    <button id="btn-find" class="secondary" title="Find text in the scrollback (Ctrl+Shift+F)">Find</button>
   </span>
 
   <span class="tb-group" id="script-group">
+    <span id="snippets-holder"></span>
+    <button id="btn-autoreply" class="secondary" hidden title="Have this box answer prompts for you, e.g. Press RETURN or --More--">Auto-replies</button>
     <button id="btn-script" class="secondary" title="Send a text file of commands, one line at a time">Upload script</button>
     <span id="xfer-group" hidden>
       <details id="xfer-menu" class="power-menu">
@@ -181,8 +184,10 @@
 
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
+<script src="vendor/xterm/addon-search.js"></script>
 <script src="common.js"></script>
 <script src="termtools.js"></script>
+<script src="snippets.js"></script>
 <script src="sftp.js"></script>
 <script src="term.js"></script>
 </body>

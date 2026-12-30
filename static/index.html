@@ -10,7 +10,7 @@
 <body class="index">
 <header>
   <h1>webconsole <span id="hostname" class="muted"></span></h1>
-  <nav class="who"><a href="net.html" id="net-link" hidden>Network Connections</a> <a href="scan.html" id="scan-link" hidden>Scanner</a> <a href="share.html" id="share-link" hidden>File share</a> <a href="system.html" id="system-link" hidden>System</a> <span id="who"></span> <a href="#" data-logout id="logout-link" hidden>Log out</a></nav>
+  <nav class="who"><a href="net.html" id="net-link" hidden>Network Connections</a> <a href="scan.html" id="scan-link" hidden>Scanner</a> <a href="share.html" id="share-link" hidden>File share</a> <a href="tools.html" id="tools-link">Tools</a> <a href="system.html" id="system-link" hidden>System</a> <span id="who"></span> <a href="#" data-logout id="logout-link" hidden>Log out</a></nav>
 </header>
 
 <main>
@@ -47,6 +47,21 @@
       <h2>Network consoles <span class="muted">IPMI Serial-over-LAN, SSH, telnet</span></h2>
       <button id="new-target" class="secondary">New connection</button>
     </div>
+    <form id="quick-form" class="quick-form" autocomplete="off">
+      <label>Quick connect
+        <span class="quick-row">
+          <select name="kind" title="Connection type">
+            <option value="ssh">SSH</option>
+            <option value="telnet">Telnet</option>
+            <option value="ipmi">IPMI SOL</option>
+          </select>
+          <input name="addr" list="quick-recent" placeholder="user@host or host:port" size="30" spellcheck="false" autocapitalize="off">
+          <button type="submit">Connect</button>
+        </span>
+      </label>
+      <datalist id="quick-recent"></datalist>
+      <span id="quick-msg" class="error"></span>
+    </form>
     <form id="target-form" class="target-form" hidden autocomplete="off">
       <input type="hidden" name="id">
       <div class="form-row" id="preset-row">
@@ -65,7 +80,7 @@
         <label>Host / IP <input name="host" required placeholder="10.0.0.120" size="18"></label>
         <label>Port <input name="port" type="number" min="1" max="65535" placeholder="623" style="width:6em"></label>
         <label>User <input name="user" placeholder="ADMIN" size="12" autocomplete="off"></label>
-        <label data-kind="ipmi">Password <input name="password" type="password" size="12" autocomplete="new-password" placeholder="ask each time"></label>
+        <label>Password <input name="password" type="password" size="12" autocomplete="new-password" placeholder="ask each time"></label>
       </div>
       <div class="form-row form-opts">
         <label data-kind="ipmi">Interface
@@ -74,6 +89,12 @@
         <label data-kind="ipmi">Cipher suite <input name="cipher" placeholder="auto" style="width:5em" title="Try 3 or 17 if the BMC refuses to connect"></label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="ignore_hostkey"> Ignore host key changes</label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="legacy"> Allow old algorithms (old switches)</label>
+        <label class="tb-check" data-kind="ssh" title="Log in with this box's own SSH key; add its public key to the device first"><input type="checkbox" name="use_key"> Log in with this box's SSH key</label>
+      </div>
+      <div class="form-row" data-kind="ssh">
+        <label>Jump host
+          <select name="jump" title="Reach this device through another saved SSH connection (like ssh -J)"><option value="">None: connect straight from this box</option></select>
+        </label>
       </div>
       <div class="form-row">
         <label>Name <input name="name" placeholder="optional label" size="32"></label>
@@ -82,7 +103,9 @@
         <label class="notes-field">Notes <textarea name="notes" rows="1" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></textarea></label>
       </div>
       <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work. Leave it empty to type it in the terminal each time.</p>
-      <p class="hint" data-kind="ssh">SSH asks for the password in the terminal; nothing is stored. Connections are made from this box.</p>
+      <p class="hint" data-kind="ssh">Leave the password empty to type it in the terminal. A saved password is kept on this box like a BMC password and typed for you at the login prompt, once per session. Connections are made from this box. <a href="#" id="show-sshkey">Show this box's SSH key</a></p>
+      <p class="hint" data-kind="telnet">A saved password (and the user name, if you fill it in) is typed for you at the login prompt, once per session. Leave it empty to type it yourself.</p>
+      <div id="sshkey-box" class="sshkey-box" hidden></div>
       <div class="form-actions">
         <button type="submit" data-act="connect">Connect</button>
         <button type="submit" data-act="saveconnect" class="secondary">Save &amp; connect</button>

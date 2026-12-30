@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Serial consoles</title>
+<title>Consoles</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="stylesheet" href="style.css">
@@ -84,6 +84,7 @@
 <div id="sendbar">
   <textarea id="cmd" rows="1" placeholder="Command to send to the Sync panes. Enter sends, Shift+Enter adds a line. Paste several lines to send them one by one."></textarea>
   <button id="cmd-send">Send to <span id="sync-count">0</span> panes</button>
+  <span id="snippets-holder"></span>
   <button id="btn-script" class="secondary" title="Send a text file of commands to the Sync panes, one line at a time">Upload script</button>
   <input type="file" id="script-file" accept=".txt,.cfg,.conf,.scr,.ttl,.cmd,text/plain" hidden>
   <span id="script-progress" class="tb-note"></span>
@@ -94,8 +95,10 @@
 
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
+<script src="vendor/xterm/addon-search.js"></script>
 <script src="common.js"></script>
 <script src="termtools.js"></script>
+<script src="snippets.js"></script>
 <script src="multi.js"></script>
 </body>
 </html>

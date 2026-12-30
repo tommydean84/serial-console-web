@@ -11,18 +11,25 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
 * Baud 300 to 4M, any data bits / parity / stop bits, RTS-CTS or XON-XOFF flow control
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
-* **Save log**, **Restart log**, **Clear screen** and a log file name box on every terminal
+* **Save log**, **Restart log**, **Clear screen**, **Find** in the scrollback and a log
+  file name box on every terminal
 * **Upload script:** send a text file of commands, one line at a time
-* **Multi-console view:** open several ports tiled in one tab and type into all of them
-  at once, or send commands from a shared command box
+* **Snippets:** saved commands grouped by device type, sent from a menu
+* **Auto-replies:** the box answers prompts like `Press RETURN to get started` or `--More--`
+* **Multi-console view:** open several serial ports and network consoles tiled in one
+  tab and type into all of them at once, or send commands from a shared command box
 * One person controls a port at a time; others can **watch** or **ask for control**
 * **Network consoles:** IPMI Serial-over-LAN (with power control), SSH and telnet, with
-  port and link status for each saved connection
+  port and link status for each saved connection, a **quick connect** box, saved
+  passwords typed at the login prompt, the box's own SSH key and **jump hosts**
+* **Device web pages through the box:** open a BMC's or switch's web page (HTML5 virtual
+  consoles included) on its own port of the box, from your laptop
 * **File browser for SSH consoles:** browse, upload, download and edit files over the
   terminal's own login (SFTP), optionally following the shell's folder
 * **Network Connections page:** set up a spare port to reach a BMC on a direct cable
 * **Network scanner:** find devices on a subnet, with their open ports, MAC vendor,
   host and NetBIOS names, and buttons to connect
+* **Tools page:** ping, traceroute and "is this TCP port open?" from the box
 * **File share for firmware and configs:** a built-in TFTP server and plain-HTTP
   downloads for devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
@@ -34,6 +41,7 @@ Keep the laptop docked for multitasking, and manage hardware with a user friendl
                                                        ├── /dev/ttyUSB0, ttyUSB1, …
                                                        ├── ipmitool sol / ssh / telnet
                                                        └── nmcli (spare Ethernet ports)
+ browser ──HTTPS──▶ lighttpd :8101-8108 ──▶ backend 127.0.0.1:18101-18108 ──▶ device web pages
 ```
 
 ## Install
@@ -81,7 +89,8 @@ The installer sets up lighttpd with a self-signed certificate, the app in
 and on AlmaLinux the SELinux rules. Re-run it to upgrade; your settings and certificate
 are kept.
 
-Firewall: ports 80 and 443 are opened in **firewalld** or **UFW**, whichever is installed
+Firewall: ports 80 and 443 (plus 8101-8108 for device web pages and UDP 69 for TFTP)
+are opened in **firewalld** or **UFW**, whichever is installed
 (UFW rules are added even while it's off, tagged `webconsole`). A hand-written
 **nftables** or iptables ruleset is left alone; if it drops incoming traffic the
 installer prints the rule to add. Debian's stock nftables setup blocks nothing.
@@ -138,6 +147,8 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
+| `WEBCONSOLE_ENABLE_WEBPROXY` | `yes` | Turn off device web pages through the box |
+| `WEBCONSOLE_WEBPROXY_SLOTS` / `_PORT` / `_BACKEND_PORT` | `8` / `8101` / `18101` | How many web page ports, the first one lighttpd serves, and the first backend port. Change the lighttpd config to match |
 
 **Friendly port names:** map a `by-id` name (a specific cable) or `by-path` name (a
 specific USB socket) to a label in `/etc/webconsole/aliases.json`. The names are shown
@@ -161,6 +172,21 @@ under each port on the page; no restart needed.
   (Options, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
   pause for slow commands.
+* **Find** (or Ctrl+Shift+F) searches the scrollback: Enter and Shift+Enter step through
+  the matches, **Aa** matches case and **.\*** takes a regular expression. Esc closes it.
+* **Snippets** sends a saved command, or a block of them one line at a time with the
+  script delay. A new box starts with a few for Cisco IOS, iDRAC racadm, iLO and Linux.
+  **Manage snippets…** adds, edits and deletes them; give them a group (e.g. the device
+  type) to keep the menu tidy. They're shared by everyone, and console users can't
+  change the ones an admin added.
+* **Auto-replies** has the box answer prompts for you on this console: "when the output
+  shows X, send Y" (and Enter, if ticked). For example `Press RETURN to get started` →
+  Enter, `--More--` → a space, or `initial configuration dialog? [yes/no]:` → `no`.
+  Matching ignores case. Rules belong to the serial port (by its `by-id` name) or the
+  saved connection, run on the box so they work in every tab and the tiled view, and
+  only fire while someone has control. A rule that fires more than 30 times in 10
+  seconds is paused until the console is opened again. On saved connections an admin
+  added, only admins can change them.
 * If someone else has a port open you'll see who, and can **Watch** (read-only) or
   **Ask for control**. The person typing gets an **Allow / Deny** bar; with no answer in
   60 seconds the request lapses. If they close their tab, control passes to whoever
@@ -170,14 +196,15 @@ under each port on the page; no restart needed.
 
 ### Several devices at once
 
-Tick several ports (or **Select all**) and press **Open selected together**. Each pane
-has a **Sync** box:
+Tick several ports (or **Select all**), and saved network connections too if you like,
+and press **Open selected together**. Serial, SSH, telnet and IPMI panes can sit side by
+side. Each pane has a **Sync** box:
 
 * **Broadcast typing**: keys typed in any Sync pane go to every Sync pane.
 * **Command box**: Enter sends a command to all Sync panes; several lines go out one at
-  a time. **Upload script** works the same way.
+  a time. **Upload script** and **Snippets** work the same way.
 
-Each pane has its own log name, **Save log**, **Restart log** and **Clear**; the toolbar
+Each pane has its own log name, **Save log**, **Restart log**, **Clear** and **Find**; the toolbar
 has **Save all logs**, **Restart all logs** and **Clear all**. BREAK is always per pane.
 The **×** on a pane closes just that console (releasing control of it) and the others
 take its space.
@@ -201,6 +228,10 @@ RJ-45 pinout. FTDI-based adapters handle BREAK best.
 **New connection** on the start page adds an IPMI, SSH or telnet console. **Connect**
 opens it once; **Save** keeps it in the list.
 
+**Quick connect** above the list opens a console without saving it: pick SSH, Telnet or
+IPMI SOL and type `host`, `user@host` or `user@host:port` (it asks for a user name if
+SSH or IPMI needs one). The last ten are remembered in your browser for the drop-down.
+
 Saved connections are shared by everyone. Console users can edit and delete each
 other's. Connections an admin saved are marked **admin**: console users can still open
 them (and use Power), but only admins can edit or delete them. Connections saved
@@ -210,9 +241,23 @@ before 0.4.20 count as an admin's.
   soft off, hard off, cycle and reset, plus **Clear stuck SOL session**. The BMC
   password is optional; if saved, it's kept on the box (mode 600) and never sent back
   to the browser. If a BMC won't connect, try cipher suite 3 or 17.
-* **SSH** asks for the password in the terminal. Tick **Allow old algorithms** for old
-  switches (on AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1`).
-* **Telnet** for older gear.
+* **SSH** asks for the password in the terminal unless you save one. A saved password is
+  kept on the box like a BMC password (mode 600, never sent back to the browser) and
+  typed for you at the `user@host's password:` prompt, once per session and only in the
+  first 90 seconds, so a wrong one can't lock the account and a later `sudo` or
+  `enable` prompt is left to you. Tick **Allow old algorithms** for old switches (on
+  AlmaLinux also `update-crypto-policies --set DEFAULT:SHA1`).
+* **Log in with this box's SSH key**: the box has its own key pair, made the first time
+  it's needed (ed25519, plus RSA for old switches that only know `ssh-rsa`). **Show
+  this box's SSH key** in the form shows the public keys with **Copy** buttons; add one
+  to the device's `authorized_keys`. Everyone who can use the box can log in with it,
+  just like a saved password.
+* **Jump host**: reach a device through another saved SSH connection, like `ssh -J`.
+  Each hop uses its own settings (host key, old algorithms, box key) and saved password,
+  so both logins can be automatic. The list shows "via …" on such connections.
+* **Telnet** for older gear. A saved password, and the user name if you fill it in, is
+  typed at the `login:` / `Username:` and `Password:` prompts, once per session, in the
+  first 5 minutes.
 
 Each saved connection shows two status icons, checked every few seconds:
 
@@ -266,10 +311,35 @@ site" unless you give a `group`:
 ```
 
 Keys: `group`, `name`, `kind` (`ipmi`, `ssh`, `telnet`), `host`, `port`, `user`,
-`ipmi_iface`, `cipher`, `notes`, `ignore_hostkey`, `legacy`.
+`ipmi_iface`, `cipher`, `notes`, `ignore_hostkey`, `legacy`, `use_key`.
 
-**BMC web interfaces** aren't proxied through the app; use an SSH SOCKS proxy through
-the box instead:
+### Device web pages through the box
+
+A BMC on a spare port is usually unreachable from your laptop. **Web** on a saved IPMI
+connection or a scanner result, or **Web page through this box** on the Tools page,
+opens the device's own web page in a new tab at `https://<box>:8101/` (8101 to 8108,
+one port per device). It looks and works as if your laptop were plugged in next to the
+device, including HTML5 virtual consoles, which run over WebSockets. Java and `.jnlp`
+consoles don't work this way.
+
+* Each open device takes one of 8 ports. Opening the same device again reuses its port,
+  and a port nobody used for 30 minutes is reused for the next device. The Tools page
+  lists what's open, with **Open** and **Close**.
+* You need to be logged in to webconsole; the device then asks for its own login as
+  usual. The browser warns about the box's certificate once per port unless you've
+  installed a real one.
+* The box sets the device's own address as Host, Origin and Referer, so BMCs that check
+  them (iDRAC's host header check, for one) are happy. Redirects to the device's
+  address come back through the box, and an `http://` device that redirects to
+  `https://` is followed. Device certificates aren't checked and old TLS versions are
+  allowed.
+* Each port keeps its device's cookies apart (they get a prefix), so two BMCs can be
+  open at once, and webconsole's own login cookie is never sent to a device.
+* A page that links to the device's address directly (rare) still goes straight from
+  your laptop.
+
+If those ports are blocked on the way to the box, an SSH SOCKS proxy through the box
+still works:
 
 ```bash
 ssh -D 1080 you@consolebox
@@ -336,9 +406,10 @@ about 10 seconds.
 
 Each host gets buttons for what answered: **SSH** (22, or 2200 for IBM), **Telnet**,
 **IPMI SOL** (they ask for a user name and open a terminal; the password is asked in
-the terminal), **Web** (opens the page from your own computer, so only if your
-computer can reach that address), **Save as connection** (opens the New connection form
-filled in) and **Re-check**, which probes just that host again.
+the terminal), **Web** (opens the device's web page through the box, see above),
+**Save as connection** (opens the New connection form filled in) and **Re-check**, which
+probes just that host again. The web port numbers in the Open ports column do the same
+as **Web** for that port.
 
 Limits, so a scan stays polite:
 
@@ -351,6 +422,22 @@ Limits, so a scan stays polite:
 
 Vendor names come from the IEEE list (`ieee-data` on Debian, `hwdata` on AlmaLinux,
 added by `install.sh`), with a short built-in list as a fallback.
+
+### Tools
+
+The **Tools** page (header link) runs a few checks from the box, so they show what the
+box can reach rather than your laptop:
+
+* **Ping** (1 to 20 pings) and **Traceroute** (up to 30 hops, numbers only unless you
+  tick **Look up names**), with the output shown as it arrives and a **Stop** button.
+  Traceroute uses `traceroute` if installed, else `tracepath`.
+* **Is a TCP port open?**: open, closed (the host refused), or no answer within 3
+  seconds (filtered or nothing there), plus the first thing the service said, if it
+  speaks first (SSH and telnet do).
+* **Web page through this box** (see above).
+
+`?host=10.0.0.5&port=22` in the address fills in the forms. `install.sh` adds
+`traceroute`, and allows unprivileged ping where the system doesn't already.
 
 ### File share (firmware, configs, switch recovery)
 
@@ -431,7 +518,15 @@ any console server.
 * Session logs in `/var/log/webconsole` can contain anything typed or shown on a
   console. Disable `WEBCONSOLE_LOG_DIR` if that matters.
 * SSH and IPMI connections are made from the box, so a login reaches whatever the box
-  can reach.
+  can reach. The same goes for device web pages through the box, the Tools page and
+  quick connect.
+* Saved passwords (BMC, SSH, telnet) and the box's SSH private keys
+  (`/var/lib/webconsole/ssh-keys`) are readable only by the service. Anyone who can log
+  in can use them to open those connections, but can't read them.
+* Device web pages run on their own ports (8101-8108), so a device's pages can't read
+  webconsole's pages or its login cookie (which is HttpOnly and never sent to devices).
+  Every request on those ports needs a webconsole login. The box doesn't check device
+  certificates.
 * While file serving is on, anyone who can reach the box can download the share's files
   by TFTP or HTTP (and upload new ones by TFTP if that's ticked), with no login. Keep
   secrets out of the share and turn serving off when you're done. The service gets
@@ -460,6 +555,10 @@ any console server.
 | Network Connections page is read-only | NetworkManager isn't installed |
 | Device gets a TFTP timeout | Serving is off on the File share page, the device uses an address on another network, or a firewall blocks UDP 69 (install.sh opens it in firewalld and UFW) |
 | Transfer says `sx` isn't installed | Run `install.sh` again (it adds `lrzsz`) |
+| Device web page: "This site can't be reached" on :8101 | A firewall between you and the box blocks 8101-8108, or on AlmaLinux SELinux needs `semanage` (install `policycoreutils-python-utils`, rerun `install.sh`) |
+| Device web page shows "The device didn't answer" | The box can't reach it: check with **Is a TCP port open?** on the Tools page |
+| Ping says "Operation not permitted" | Rerun `install.sh` (it allows unprivileged ping), or `sysctl net.ipv4.ping_group_range` |
+| Saved SSH password isn't typed | It's typed once, in the first 90 seconds, at a `user@host's password:` or `Password:` prompt. Keyboard-interactive prompts with other wording aren't recognised |
 | DHCP server mode fails to start | `journalctl -u NetworkManager -e`; a standalone dnsmasq service may hold port 53/67 (see dnsmasq above) |
 
 Logs: `journalctl -u webconsole -f` and `/var/log/lighttpd/error.log`.

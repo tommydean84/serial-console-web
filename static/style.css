@@ -215,3 +215,61 @@ a.reach-icon:hover { background: #1c2330; }
 .scan-table .row-actions .btn, .scan-table .row-actions button { font-size: 12px; padding: 2px 8px; margin: 1px 0; }
 .port-badge { display: inline-block; margin: 1px 2px 1px 0; font-size: 11px; text-decoration: none; }
 a.port-badge:hover { border-color: #4c8bf5; }
+
+/* ---------- tools page ---------- */
+.tool-form { align-items: flex-end; }
+.tool-form .tool-msg { align-self: center; font-size: 13px; }
+.tool-form .tb-check { flex-direction: row; align-self: center; }
+pre.tool-out { background: #0b0e14; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 12px 0 0;
+  max-height: 360px; overflow: auto; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+.tool-result { margin-top: 12px; font-size: 14px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); }
+.tool-result.good { border-color: #2a5a35; color: #7ee2a0; }
+.tool-result.warn { border-color: #5c4a1e; color: #e8c170; }
+.tool-result.bad { border-color: #5c2a2a; color: #f3b5b3; }
+.tool-result .hint { margin: 6px 0 0; }
+
+/* ---------- find in scrollback ---------- */
+#terminal, .pane-term { position: relative; }
+.find-bar { position: absolute; top: 6px; right: 22px; z-index: 20; display: flex; gap: 6px; align-items: center;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+.find-bar input.find-q { width: 220px; font-size: 13px; padding: 3px 6px; }
+.find-bar button { font-size: 12px; padding: 2px 8px; }
+.find-bar .find-count { font-size: 12px; color: var(--muted); min-width: 64px; text-align: center; }
+.find-bar .tb-check { font-size: 12px; }
+
+/* ---------- quick connect ---------- */
+.quick-form { display: flex; align-items: flex-end; gap: 12px; margin: 4px 0 12px; }
+.quick-form > label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.quick-row { display: flex; gap: 6px; }
+.quick-form .error { font-size: 13px; align-self: center; }
+.sshkey-box { margin: 0 0 10px; }
+.sshkey { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; font-size: 13px; }
+.sshkey code { word-break: break-all; flex: 1; }
+.sshkey button { font-size: 12px; padding: 2px 8px; }
+.port-title .via { font-weight: normal; font-size: 13px; }
+
+/* ---------- snippets, auto-replies ---------- */
+.snip-menu .menu { left: 0; right: auto; min-width: 260px; max-height: 70vh; overflow: auto; }
+.snip-group { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 6px 2px 0; }
+.snip-group:first-child { margin-top: 0; }
+#sendbar .snip-menu .menu { top: 36px; left: auto; right: 0; }
+.wc-modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 100; display: flex; align-items: center; justify-content: center; }
+.wc-modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: min(820px, 94vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+.wc-modal-head { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.wc-modal-body { padding: 4px 16px 16px; overflow: auto; }
+.wc-modal-body .hint { margin-top: 10px; }
+.snip-rows { margin: 8px 0 14px; }
+.snip-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line); }
+.snip-row .snip-main { flex: 1; min-width: 0; }
+.snip-row code { display: block; white-space: pre-wrap; margin-top: 2px; max-height: 5.5em; overflow: hidden; }
+.snip-row button { font-size: 12px; padding: 2px 8px; }
+.snip-form .notes-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 10px 0; }
+.target-form.snip-form .notes-field textarea { width: 100%; font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 13px; overflow: auto; resize: vertical; }
+.ar-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.ar-table th { text-align: left; color: var(--muted); font-weight: normal; padding: 4px; }
+.ar-table td { padding: 3px 4px; }
+.ar-table td:nth-child(1) input { width: 100%; }
+.ar-table td:nth-child(2) input { width: 100%; }
+.ar-table td:nth-child(3), .ar-table td:nth-child(4) { text-align: center; width: 70px; }
+.ar-table td:nth-child(5) { width: 40px; }
+.web-table code { margin-left: 6px; }

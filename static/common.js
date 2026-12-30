@@ -38,6 +38,28 @@
         nav.insertBefore(a, nav.firstChild);
       }).catch(function () {});
   });
+  // Open a device's web page through this box (a web page slot on its own
+  // port). The tab is opened first, so popup blockers allow it.
+  window.WCOpenWeb = function (scheme, host, port, label) {
+    var w = window.open("about:blank", "_blank");
+    if (w) { try { w.opener = null; w.document.title = "Opening " + host + "\u2026"; } catch (e) {} }
+    return realFetch("api/webproxy", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheme: scheme, host: host, port: port, label: label || "" })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+        return d.slot;
+      });
+    }).then(function (slot) {
+      var url = "https://" + location.hostname + ":" + slot.port + "/";
+      if (w) w.location.href = url; else window.open(url, "_blank", "noopener");
+      return slot;
+    }).catch(function (e) {
+      if (w) w.close();
+      alert("Couldn't open " + host + ": " + e.message);
+    });
+  };
   document.addEventListener("click", function (ev) {
     var a = ev.target.closest && ev.target.closest("[data-logout]");
     if (a) { ev.preventDefault(); window.WCLogout(); }
