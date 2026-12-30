@@ -544,6 +544,12 @@ fi
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 say "Done. Open https://${IP:-$(hostname)}/ in a browser."
+if systemctl is-active --quiet avahi-daemon 2>/dev/null; then
+    echo "  or https://$(hostname -s).local/ from a computer on the same network"
+fi
+if [ -n "${HAVE_FIREFOX:-}" ]; then
+    echo "  or https://localhost/ in Firefox on this box"
+fi
 echo "Add users:   sudo usermod -aG webconsole-users <name>   (admins: wheel or sudo group)"
 echo "Settings:    $ETC/webconsole.env  (then: systemctl restart webconsole)"
 echo "Logs:        journalctl -u webconsole -f ; session logs in /var/log/webconsole"
