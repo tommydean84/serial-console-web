@@ -17,7 +17,9 @@ import json
 import logging
 import os
 import re
+import shutil
 import struct
+import tempfile
 import time
 
 log = logging.getLogger("webconsole.share")
@@ -85,16 +87,30 @@ class Share(object):
         self.nfs = None                    # "ro" / "rw" while exported
         self.errors = {}
         self.transfers = []   # newest first, at most 30
-        for n in os.listdir(folder):
-            if n.endswith(".part"):
-                try:
-                    os.unlink(os.path.join(folder, n))
-                except OSError:
-                    pass
+        self.clean_partial()
         try:
             self.save_state()
         except OSError:
             pass
+
+    def clean_partial(self):
+        """Delete what unfinished uploads left behind, e.g. after the power
+        button or a power cut: *.part files and serial receive folders."""
+        for n in os.listdir(self.dir):
+            p = os.path.join(self.dir, n)
+            try:
+                if n.endswith(".part") and os.path.isfile(p):
+                    os.unlink(p)
+                    log.info("deleted unfinished upload %s", n)
+                elif n.startswith(".incoming-") and os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                    log.info("deleted unfinished serial transfer folder %s", n)
+            except OSError:
+                pass
+
+    def incoming_dir(self):
+        """A private folder for one serial (XMODEM/YMODEM/ZMODEM) receive."""
+        return tempfile.mkdtemp(prefix=".incoming-", dir=self.dir)
 
     def path(self, name):
         return os.path.join(self.dir, clean_name(name))
@@ -250,6 +266,23 @@ class Share(object):
         elif ok:
             self.errors.pop("nfs", None)
         log.info("nfs export %s: %s", want or "off", msg if not ok else "ok")
+
+    async def stop_now(self, limit=3):
+        """Service stopping (shutdown, reboot, power button): servers off at
+        once, transfers cut off, partial files deleted."""
+        self.turn_off()
+        if self.tftp is not None:
+            self.tftp.close()
+            self.tftp = None
+        for attr in ("ftp", "sftp"):
+            srv = getattr(self, attr)
+            setattr(self, attr, None)
+            if srv is not None:
+                try:
+                    await asyncio.wait_for(srv.stop(), limit)
+                except Exception:
+                    pass
+        self.clean_partial()
 
     def status(self):
         s = {"tftp": self.tftp is not None, "http": self.serving("http"), "ftp": self.ftp is not None,

@@ -4,6 +4,8 @@ Documentation=file:///opt/webconsole/README.md
 After=network.target systemd-modules-load.service
 
 [Service]
+# A shutdown never waits on file transfers: they are cut off at once.
+TimeoutStopSec=15
 Type=simple
 User=webconsole
 Group=webconsole

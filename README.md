@@ -460,7 +460,12 @@ itself off when the person who turned it on logs out or their login times out. T
 new logins and transfers are refused, transfers already running are allowed to finish
 (for up to 30 minutes), and serving stops; anyone can press **Keep it on** (it then
 follows their login) or **Turn off now**. Turning off by hand cuts running transfers
-off, and a partly uploaded file is deleted, never kept half-written. While it's on:
+off, and a partly uploaded file is deleted, never kept half-written. A shutdown or
+reboot (including the power button) never waits for transfers: they are cut off at
+once. Uploads are written to a temporary name (and serial receives to a hidden folder)
+until they're complete, and whatever an unfinished one left behind, even after a power
+cut, is deleted when the service starts. NFS writes go straight to the file, so an NFS
+copy cut off by a power loss can leave a short file. While it's on:
 
 * **TFTP** answers on UDP 69: `copy tftp://<box>/<file> flash:`. Large files work (block
   number rollover, `blksize` and `tsize` are supported).

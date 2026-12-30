@@ -319,7 +319,8 @@ class Session(object):
 
     # ------------------------------------------------------------ file transfer
     XFER_PROTOCOLS = {
-        # protocol: (send argv, receive argv); receive runs in the share folder
+        # protocol: (send argv, receive argv); receive runs in a hidden folder
+        # in the share, and files move into the share only once they arrived whole
         "xmodem": (["sx", "-vv"], ["rx", "-vv", "-c"]),
         "xmodem1k": (["sx", "-vv", "-k"], ["rx", "-vv", "-c"]),
         "ymodem": (["sb", "-vv"], ["rb", "-vv", "-E"]),
@@ -356,12 +357,20 @@ class Session(object):
                 argv = list(recv_argv)
         if not shutil.which(argv[0]):
             raise ValueError("%s isn't installed (package lrzsz). Run install.sh again." % argv[0])
-        proc = await asyncio.create_subprocess_exec(
-            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, cwd=sh.dir, start_new_session=True)
+        cwd = sh.dir
+        if direction != "send":
+            cwd = sh.incoming_dir()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True)
+        except OSError:
+            if cwd != sh.dir:
+                shutil.rmtree(cwd, ignore_errors=True)
+            raise
         info = {"proto": proto, "dir": direction, "name": name or "", "size": size, "bytes": 0,
                 "user": client.user, "state": "running", "started": time.time()}
-        self.xfer = {"proc": proc, "info": info, "before": set(os.listdir(sh.dir))}
+        self.xfer = {"proc": proc, "info": info, "incoming": cwd if cwd != sh.dir else None}
         log.info("%s started %s %s of %s on %s", client.user, proto, direction, name or "(sender names it)", self.label)
         await self.broadcast_xfer()
         asyncio.ensure_future(self._xfer_pump(proc))
@@ -414,19 +423,29 @@ class Session(object):
         msg = (info.get("last_message") or [""])[0].strip()
         if info["state"] == "failed" and msg:
             info["error"] = msg
-        if info["dir"] == "receive" and self.hub.share:
-            # a sender can name files anything: give new ones names the share accepts
+        inc = self.xfer.get("incoming")
+        if info["dir"] == "receive" and self.hub.share and inc:
+            share_dir = self.hub.share.dir
             names = []
-            for n in sorted(set(os.listdir(self.hub.share.dir)) - self.xfer["before"]):
-                safe = re.sub(r"[^A-Za-z0-9._+@-]", "_", n).lstrip("._-") or "received"
-                if safe != n:
-                    while os.path.exists(os.path.join(self.hub.share.dir, safe)):
-                        safe = "_" + safe if not safe[0].isalnum() else safe + "_"
+            if info["state"] == "done":
+                # a sender can name files anything: give them names the share accepts
+                for n in sorted(os.listdir(inc)):
+                    if not os.path.isfile(os.path.join(inc, n)):
+                        continue
+                    safe = re.sub(r"[^A-Za-z0-9._+@-]", "_", n).lstrip("._-+@") or "received"
+                    if safe.endswith(".part"):
+                        safe += "_"
+                    while os.path.exists(os.path.join(share_dir, safe)):
+                        root, ext = os.path.splitext(safe)
+                        safe = root + "_" + ext
                     try:
-                        os.rename(os.path.join(self.hub.share.dir, n), os.path.join(self.hub.share.dir, safe))
-                    except OSError:
-                        safe = n
-                names.append(safe)
+                        os.rename(os.path.join(inc, n), os.path.join(share_dir, safe))
+                        names.append(safe)
+                    except OSError as e:
+                        log.warning("couldn't move received %s into the share: %s", n, e)
+            elif os.listdir(inc):
+                info["error"] = (info.get("error") or info["state"]) + "; the partly received file was deleted"
+            shutil.rmtree(inc, ignore_errors=True)
             if names:
                 info["name"] = ", ".join(names)
         log.info("%s %s %s of %s on %s: %s (%d bytes)", user, info["proto"], info["dir"], info["name"],
@@ -1951,12 +1970,11 @@ def make_app(cfg=None):
     async def on_shutdown(app):
         app["kicker"].cancel()
         sh = app["hub"].share
-        if sh and sh.serving():
-            sh.turn_off()
-            try:
-                await asyncio.wait_for(sh.apply(), 20)
-            except Exception:
-                pass
+        if sh:
+            # Never hold up a shutdown for a transfer: cut them off and delete
+            # partial files. NFS is left to the system (an export made with
+            # exportfs is gone after a reboot, and startup removes it otherwise).
+            await sh.stop_now()
         if app.get("webproxy"):
             await app["webproxy"].stop()
         for s in list(app["hub"].sessions.values()):
@@ -1980,7 +1998,9 @@ def main():
         cfg.port = args.port
     log.info("webconsole %s listening on %s:%d, ports %s, state in %s",
              __version__, cfg.host, cfg.port, " ".join(cfg.port_globs), cfg.state_dir)
-    web.run_app(make_app(cfg), host=cfg.host, port=cfg.port, print=None, access_log=None)
+    # shutdown_timeout: don't wait long for unfinished requests (uploads) at shutdown
+    web.run_app(make_app(cfg), host=cfg.host, port=cfg.port, print=None, access_log=None,
+                shutdown_timeout=2)
 
 
 if __name__ == "__main__":
