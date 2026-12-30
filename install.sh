@@ -131,7 +131,10 @@ if command -v apt-get >/dev/null; then
     apt-get update -q
     apt-get install -y -q lighttpd python3 python3-venv openssl
     # Network consoles: IPMI SOL, SSH, telnet; ip(8) for the Network Connections page
-    apt-get install -y -q ipmitool openssh-client iproute2
+    # (ipmitool only talks to BMCs over the network here; its recommended
+    # openipmi service is for a BMC inside this box and fails on boxes without one)
+    apt-get install -y -q --no-install-recommends ipmitool
+    apt-get install -y -q openssh-client iproute2
     # XMODEM/YMODEM/ZMODEM for sending firmware over serial lines
     apt-get install -y -q lrzsz || true
     # MAC address vendor names for the scanner

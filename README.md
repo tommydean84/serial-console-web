@@ -486,21 +486,19 @@ and keyboard on the box (not over the network you're changing):
 
 ```
 sudo apt install network-manager
-sudo cp -p /etc/network/interfaces /etc/network/interfaces.bak
-printf 'auto lo\niface lo inet loopback\nsource /etc/network/interfaces.d/*\n' | sudo tee /etc/network/interfaces
+sudo mv /etc/network/interfaces /etc/network/interfaces.bak
 sudo reboot
 ```
 
-* Keep that three-line file rather than deleting it: without one, `networking.service`
-  fails at every boot (harmless, but it shows up in `systemctl --failed`). Also check
-  `/etc/network/interfaces.d/` for leftover port entries.
+* Also check `/etc/network/interfaces.d/` for leftover port entries.
 * Reboot instead of restarting services, so the old `dhclient` / `wpa_supplicant` that
   ifupdown started don't keep running alongside NetworkManager.
 * Wired ports get NetworkManager's automatic *Wired connection* (DHCP). Wi-Fi needs a
   NetworkManager connection of its own: `sudo nmcli device wifi connect <SSID> --ask`,
   `nmtui`, or **Saved connections** on the page once you can reach it.
 * If the installer set up Wi-Fi, the backup holds its password in plain text; keep it
-  readable by root only (`cp -p` keeps that) or delete it once everything works.
+  readable by root only (`mv` keeps the original permissions) or delete it once
+  everything works.
 
 **dnsmasq:** DHCP server mode is NetworkManager's "shared" mode, which starts its own
 private dnsmasq on that one port. The installer adds the dnsmasq program for this
