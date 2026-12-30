@@ -290,3 +290,11 @@ pre.tool-out { background: #0b0e14; border: 1px solid var(--line); border-radius
 .web-split > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .web-split .web-menu > summary { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 6px; padding-right: 6px; }
 .web-menu .menu { min-width: 240px; }
+
+/* ---------- network change waiting to be kept ---------- */
+.net-pending { position: sticky; top: 0; z-index: 50; background: #3a2f12; color: #f3dfa5; border-bottom: 1px solid var(--amber); padding: 8px 16px; font-size: 14px; }
+.net-pending button { margin-left: 6px; padding: 2px 12px; }
+.port-form label, .profile-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.port-form label.tb-check, .profile-form label.tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; padding-bottom: 6px; }
+.use-pick { display: inline-flex; gap: 4px; }
+.use-pick select { padding: 2px 4px; }

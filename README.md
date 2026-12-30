@@ -167,6 +167,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
 | `WEBCONSOLE_FTP_PORT` / `WEBCONSOLE_FTP_PASV_PORTS` | `21` / `50100-50119` | TCP port of the file share's FTP server, and its passive data ports |
+| `WEBCONSOLE_NET_CONFIRM_SECONDS` | `180` | How long a change to a port people come in through waits for **Keep** before it undoes itself |
 | `WEBCONSOLE_SFTP_PORT` | `2222` | TCP port of the file share's SFTP/SCP server (the box's own sshd keeps 22) |
 | `WEBCONSOLE_ENABLE_WEBPROXY` | `yes` | Turn off device web pages through the box |
 | `WEBCONSOLE_WEBPROXY_SLOTS` / `_PORT` / `_BACKEND_PORT` | `8` / `8101` / `18101` | How many web page ports, the first one lighttpd serves, and the first backend port. Change the lighttpd config to match |
@@ -377,7 +378,9 @@ google-chrome --user-data-dir=$HOME/.bmc-browser --proxy-server="socks5://localh
 
 ### Network Connections
 
-Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi. For a spare port pick a mode and press **Apply**:
+Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi, with the
+connection each one uses. Settings stay hidden until you press **Edit** on a port. For a
+spare port pick a mode and press **Apply**:
 
 | Mode | Use it when |
 |---|---|
@@ -388,14 +391,40 @@ Lists the box's network adapters: built-in and USB Ethernet, and Wi-Fi. For a sp
 
 Safeguards, so the page can't cut anyone off or disturb the LAN:
 
-* A port is left alone if it carries the default route, or if any logged-in user's
-  browser comes in through it.
+* A port that carries the default route, or that any logged-in user's browser comes in
+  through, can only be changed by an administrator (see below).
 * An address that overlaps a subnet already on another port (your LAN, docker, etc.)
   is refused.
 * Before DHCP server mode starts, the port is tried as a DHCP client for about 8
   seconds. If a DHCP server answers, the port is on a real network, probably the LAN,
   so the change is refused and the port is left off. If the port has no link yet,
   this check can't run: plug it only into a BMC, never into the LAN.
+
+**The box's own ports (administrators).** On the uplink, and on any port a web session
+comes in through, **Edit** offers DHCP client, Static IP (addresses, gateway, DNS
+servers, default route) or Off, and changes the connection that port uses. Before
+applying, the page says what the change means for you:
+
+* **Same network** (e.g. DHCP client to a static address the box already has, or new
+  DNS servers): you're told the page keeps working, and it confirms the change itself.
+* **Changes the network** (a new address, DHCP when the address may change, no gateway
+  when you come in through a router, or Off): you're warned, and told the new address
+  to open if there is one.
+
+Either way the old settings are written down first. Every page shows administrators a
+bar with **Keep** and **Undo now** and a countdown; unless someone presses **Keep**
+within 3 minutes (from the old address or the new one), the old settings come back by
+themselves, so a typo can't strand the box. Only one such change can wait at a time.
+Ports NetworkManager doesn't manage (set up in `/etc/network/interfaces` or netplan)
+can't be changed here.
+
+**Saved connections (administrators)** lists NetworkManager's Ethernet connection
+profiles: **Add connection**, **Edit** (name, port, mode, addresses, gateway, DNS,
+default route, connect automatically, IPv6), **Use** on a port, **Turn off** and delete.
+Using, changing or turning off a connection on a port people come in through goes
+through the same warning and Keep/undo. A connection that a port people come in through
+is using can't be deleted; switch the port to another one first. A new connection set
+to connect automatically starts right away on a port that has nothing else running.
 
 **Find BMCs** pings every address on the port's subnet for IPMI (UDP 623) and can fill in
 a new connection. Needs NetworkManager.

@@ -24,7 +24,7 @@ import urllib.parse
 
 from aiohttp import web, WSMsgType
 
-from . import __version__, auth, autoreply, netctl, nettools, scanner, sftp, share, snippets, system, webproxy
+from . import __version__, auth, autoreply, netctl, nettools, nmprofiles, scanner, sftp, share, snippets, system, webproxy
 from .channels import ChannelError, SerialChannel
 from .serialport import (
     BAUD_RATES, BAUD_CONST, DATA_BITS, PARITIES, STOP_BITS, FLOW_CONTROLS,
@@ -708,6 +708,7 @@ async def api_meta(request):
         "admin": bool(sess.get("admin")),
         "auth_mode": cfg.auth_mode,
         "system": cfg.enable_system and bool(sess.get("admin")),
+        "net_pending": nmprofiles.GUARD.pending.view() if nmprofiles.GUARD.pending and sess.get("admin") else None,
         "share": cfg.enable_share,
         "scan": cfg.enable_scan,
         "hostname": os.uname().nodename,
@@ -991,7 +992,16 @@ async def api_net(request):
     cfg = request.app["hub"].cfg
     if not cfg.enable_net:
         return _json_error("network helper is disabled", 403)
-    return web.json_response(await netctl.list_ifaces(cfg.net_ifaces, _connected_clients(request)))
+    clients = _connected_clients(request)
+    d = await netctl.list_ifaces(cfg.net_ifaces, clients)
+    admin = bool((auth.session_of(request) or {}).get("admin"))
+    d["admin"] = admin
+    if admin and d.get("nmcli"):
+        d["profiles"] = await nmprofiles.list_profiles()
+        d["protected"] = await nmprofiles.protected_ports(clients)
+    d["pending"] = nmprofiles.GUARD.pending.view() if nmprofiles.GUARD.pending else None
+    d["last_change"] = nmprofiles.GUARD.last
+    return web.json_response(d)
 
 
 async def api_net_set(request):
@@ -1008,6 +1018,269 @@ async def api_net_set(request):
         return _json_error(str(e))
     log.info("%s@%s set %s to %s %s", user, ip, iface, data.get("mode"), data.get("addresses") or "")
     return web.json_response({"message": msg})
+
+
+# ---------------------------------------------------------------- the box's own ports / saved connections (admins)
+def _net_admin(request):
+    cfg = request.app["hub"].cfg
+    if not cfg.enable_net:
+        return _json_error("network helper is disabled", 403)
+    if not (auth.session_of(request) or {}).get("admin"):
+        return _json_error("only administrators (wheel/sudo) can do this", 403)
+    if not nmprofiles.have_nm():
+        return _json_error("NetworkManager (nmcli) is not installed on this box")
+    return None
+
+
+def _box_host(request):
+    host = request.headers.get("X-Forwarded-Host") or request.host or ""
+    host = host.split(",")[0].strip()
+    if host.startswith("["):
+        return host[1:].split("]")[0]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _ports(cfg):
+    return [n for n in netctl.physical_ifaces() if not cfg.net_ifaces or n in cfg.net_ifaces]
+
+
+async def _guarded(request, dev, new_fields, apply, summary_text, current_mode=None):
+    """Run apply() (an async function returning (message, created uuids)) on
+    dev. When people reach the box through dev, write the old settings down
+    first and start the keep-or-undo timer. Returns the JSON reply."""
+    cfg = request.app["hub"].cfg
+    user, ip = client_identity(request, cfg)
+    clients = _connected_clients(request)
+    protected = (await nmprofiles.protected_ports(clients)).get(dev) if dev else None
+    data = request["net_body"]
+    verdict = await nmprofiles.assess(dev, new_fields, _box_host(request), ip, current_mode) if dev else \
+        {"level": "info", "message": "Not active on any port, so nothing changes until it's used.", "new_url": None}
+    if dev and not protected and not (new_fields and new_fields.get("mode") == "dhcp-server"):
+        verdict = {"level": "info", "new_url": None,
+                   "message": "Nobody reaches this box through %s, so nothing else is affected." % dev}
+    if data.get("dry_run"):
+        verdict["protected"] = protected or []
+        verdict["guarded"] = bool(protected)
+        return web.json_response(verdict)
+    if protected and nmprofiles.GUARD.pending:
+        return _json_error("Another network change (on %s) is waiting to be kept or undone first"
+                           % nmprofiles.GUARD.pending.dev, 409)
+    if not protected:
+        try:
+            msg, _ = await apply()
+        except netctl.NetError as e:
+            return _json_error(str(e))
+        log.warning("%s@%s network: %s on %s: %s", user, ip, summary_text, dev or "-", msg)
+        return web.json_response({"message": msg, "level": verdict["level"], "assessment": verdict["message"]})
+    # People reach the box through dev: write the old settings down, answer
+    # first (the change may cut this very request off), then apply.
+    snap = await nmprofiles.GUARD.snapshot(dev, request.get("net_touch", []))
+    p = nmprofiles.Pending(dev, user, ip, summary_text, snap, [], nmprofiles.CONFIRM_SECONDS, verdict.get("new_url"))
+    try:
+        nmprofiles.GUARD.start(p)
+    except netctl.NetError as e:
+        return _json_error(str(e), 409)
+
+    async def later():
+        await asyncio.sleep(1.0)
+        try:
+            msg, created = await apply()
+        except netctl.NetError as e:
+            p.created = request.get("net_created", [])
+            await nmprofiles.GUARD.undo(p, why="it failed: %s" % e)
+            return
+        except Exception as e:
+            log.exception("network change failed")
+            p.created = request.get("net_created", [])
+            await nmprofiles.GUARD.undo(p, why="it failed: %s" % e)
+            return
+        p.created = created
+        p.applied = True
+        p.result = msg
+        log.warning("%s@%s network: %s on %s: %s", user, ip, summary_text, dev, msg)
+    asyncio.ensure_future(later())
+    return web.json_response({"message": "Applying\u2026", "level": verdict["level"], "assessment": verdict["message"],
+                              "pending": p.view()})
+
+
+async def api_net_port(request):
+    """Change the settings of the connection active on a port (admins)."""
+    err = _net_admin(request)
+    if err is not None:
+        return err
+    cfg = request.app["hub"].cfg
+    dev = request.match_info["iface"]
+    if dev not in _ports(cfg):
+        return _json_error("unknown port: %s" % dev)
+    data = request["net_body"] = await _body(request)
+    try:
+        f = nmprofiles.clean_fields(data, _ports(cfg))
+    except netctl.NetError as e:
+        return _json_error(str(e))
+    uuid = await nmprofiles.active_uuid(dev)
+    current_mode = None
+    if uuid:
+        request["net_touch"] = [uuid]
+        try:
+            current_mode = nmprofiles._profile_view(await nmprofiles._show(uuid))["mode"]
+        except netctl.NetError:
+            pass
+
+    async def apply():
+        created = []
+        u = uuid
+        if u:
+            await nmprofiles._nm("connection", "modify", u, *nmprofiles.nm_args(f))
+        else:
+            name = f["name"] or dev
+            out = await nmprofiles._nm("connection", "add", "type", "ethernet", "ifname", dev, "con-name", name,
+                                       *nmprofiles.nm_args(f))
+            m = re.search(r"\(([0-9a-f-]{36})\)", out)
+            u = m.group(1) if m else name
+            created.append(u)
+            request["net_created"] = created
+        if f["mode"] == "off":
+            await nmprofiles._nm("device", "disconnect", dev)
+            return "%s is off." % dev, created
+        rc, out, e = await netctl.run("nmcli", "connection", "up", u, "ifname", dev, timeout=60)
+        if rc != 0:
+            raise netctl.NetError((e or out).strip() or "couldn't bring %s up" % dev)
+        return "%s is now %s." % (dev, nmprofiles.summary(f)), created
+    return await _guarded(request, dev, f, apply, "%s set to %s" % (dev, nmprofiles.summary(f)), current_mode)
+
+
+async def api_net_profile_save(request):
+    """Add (no uuid) or change a saved connection (admins)."""
+    err = _net_admin(request)
+    if err is not None:
+        return err
+    cfg = request.app["hub"].cfg
+    data = request["net_body"] = await _body(request)
+    uuid = request.match_info.get("uuid")
+    try:
+        f = nmprofiles.clean_fields(data, _ports(cfg))
+        if not f["name"]:
+            raise netctl.NetError("Give the connection a name")
+        cur = nmprofiles._profile_view(await nmprofiles._show(uuid)) if uuid else None
+        if any(p["name"] == f["name"] and p["uuid"] != uuid for p in await nmprofiles.list_profiles()):
+            raise netctl.NetError("A connection called %s exists already" % f["name"])
+    except netctl.NetError as e:
+        return _json_error(str(e))
+    dev = cur["device"] if cur and cur["active"] else None
+    if dev:
+        request["net_touch"] = [uuid]
+
+    async def apply():
+        base = ["connection.id", f["name"], "connection.interface-name", f["iface"]]
+        if uuid:
+            await nmprofiles._nm("connection", "modify", uuid, *(base + nmprofiles.nm_args(f)))
+            if dev:
+                rc, out, e = await netctl.run("nmcli", "connection", "up", uuid, "ifname", dev, timeout=60)
+                if rc != 0:
+                    raise netctl.NetError((e or out).strip() or "couldn't bring it up again")
+                return "Saved %s and applied it on %s." % (f["name"], dev), []
+            return "Saved %s." % f["name"], []
+        args = ["connection", "add", "type", "ethernet", "con-name", f["name"]]
+        args += ["ifname", f["iface"]] if f["iface"] else []
+        rc, out, e = await netctl.run("nmcli", *(args + nmprofiles.nm_args(f)))
+        if rc != 0 and not f["iface"] and "ifname" in (e + out).lower():
+            rc, out, e = await netctl.run("nmcli", *(args + ["ifname", "*"] + nmprofiles.nm_args(f)))
+        if rc != 0:
+            raise netctl.NetError((e or out).strip() or "nmcli failed")
+        m = re.search(r"\(([0-9a-f-]{36})\)", out)
+        if m and f["autoconnect"]:
+            await asyncio.sleep(2)
+            try:
+                now = nmprofiles._profile_view(await nmprofiles._show(m.group(1)))
+            except netctl.NetError:
+                now = {}
+            if now.get("active"):
+                return ("Added %s. NetworkManager started it on %s right away, because that port was free and "
+                        "Connect automatically is on." % (f["name"], now["device"])), []
+        return "Added %s." % f["name"], []
+    return await _guarded(request, dev, f, apply, "%s saved as %s" % (f["name"], nmprofiles.summary(f)),
+                          cur["mode"] if cur else None)
+
+
+async def api_net_profile_action(request):
+    """Activate (up), deactivate (down) or delete a saved connection (admins)."""
+    err = _net_admin(request)
+    if err is not None:
+        return err
+    cfg = request.app["hub"].cfg
+    uuid, action = request.match_info["uuid"], request.match_info["action"]
+    data = request["net_body"] = await _body(request) if request.method == "POST" else {}
+    try:
+        cur = nmprofiles._profile_view(await nmprofiles._show(uuid))
+    except netctl.NetError as e:
+        return _json_error(str(e))
+    fields = {"mode": cur["mode"] if cur["mode"] in nmprofiles.MODES else "dhcp-client",
+              "addresses": [a.strip() for a in cur["addresses"].split(",") if a.strip()],
+              "gateway": cur["gateway"], "dns": [], "default_route": cur["default_route"]}
+    if action == "delete":
+        if cur["active"]:
+            prot = (await nmprofiles.protected_ports(_connected_clients(request))).get(cur["device"])
+            if prot:
+                return _json_error("%s is in use on %s, which people reach this box through. Switch %s to another "
+                                   "connection first." % (cur["name"], cur["device"], cur["device"]))
+        try:
+            await nmprofiles._nm("connection", "delete", uuid)
+        except netctl.NetError as e:
+            return _json_error(str(e))
+        user, ip = client_identity(request, cfg)
+        log.warning("%s@%s deleted network connection %s", user, ip, cur["name"])
+        return web.json_response({"message": "Deleted %s." % cur["name"]})
+    if action == "up":
+        dev = str(data.get("iface") or cur["iface"] or "")
+        if dev not in _ports(cfg):
+            return _json_error("Pick the port to use %s on" % cur["name"])
+        cm = None
+        old = await nmprofiles.active_uuid(dev)
+        if old:
+            try:
+                cm = nmprofiles._profile_view(await nmprofiles._show(old))["mode"]
+            except netctl.NetError:
+                pass
+
+        async def apply():
+            rc, out, e = await netctl.run("nmcli", "connection", "up", uuid, "ifname", dev, timeout=60)
+            if rc != 0:
+                raise netctl.NetError((e or out).strip() or "couldn't bring it up")
+            return "%s is active on %s." % (cur["name"], dev), []
+        same = cm if (old == uuid) else None
+        return await _guarded(request, dev, fields, apply, "%s activated on %s" % (cur["name"], dev), same)
+    if action == "down":
+        if not cur["active"]:
+            return _json_error("%s isn't active" % cur["name"])
+        dev = cur["device"]
+
+        async def apply():
+            # disconnect, not "connection down": that would let another saved
+            # connection start on the port by itself
+            await nmprofiles._nm("device", "disconnect", dev)
+            return "%s is off (%s was disconnected)." % (dev, cur["name"]), []
+        return await _guarded(request, dev, None, apply, "%s turned off on %s" % (cur["name"], dev))
+    return _json_error("unknown action", 404)
+
+
+async def api_net_pending(request):
+    err = _net_admin(request)
+    if err is not None:
+        return err
+    g = nmprofiles.GUARD
+    if request.method == "POST":
+        user, ip = client_identity(request, request.app["hub"].cfg)
+        what = request.match_info.get("what")
+        try:
+            if what == "keep":
+                g.keep(user)
+            elif what == "undo":
+                await g.undo(why="%s undid it" % user)
+            else:
+                return _json_error("unknown action", 404)
+        except netctl.NetError as e:
+            return _json_error(str(e))
+    return web.json_response({"pending": g.pending.view() if g.pending else None, "last_change": g.last})
 
 
 async def api_net_scan(request):
@@ -1915,6 +2188,13 @@ def make_app(cfg=None):
     r.add_get("/api/net", api_net)
     r.add_post("/api/net/{iface}", api_net_set)
     r.add_post("/api/net/{iface}/scan", api_net_scan)
+    r.add_post("/api/netport/{iface}", api_net_port)
+    r.add_post("/api/netprofiles", api_net_profile_save)
+    r.add_post("/api/netprofiles/{uuid}", api_net_profile_save)
+    r.add_post("/api/netprofiles/{uuid}/{action}", api_net_profile_action)
+    r.add_delete("/api/netprofiles/{uuid}/{action}", api_net_profile_action)
+    r.add_get("/api/netpending", api_net_pending)
+    r.add_post("/api/netpending/{what}", api_net_pending)
     r.add_get("/api/sftp/{key}/list", api_sftp_list)
     r.add_get("/api/sftp/{key}/read", api_sftp_read)
     r.add_get("/api/sftp/{key}/download", api_sftp_download)

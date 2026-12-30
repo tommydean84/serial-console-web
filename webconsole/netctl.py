@@ -394,6 +394,7 @@ async def list_ifaces(allowed=None, clients=()):
         if have_nm:
             dev = await _nm_device(name)
             info["connection"] = dev.get("GENERAL.CONNECTION") or None
+            info["nm_managed"] = not (dev.get("GENERAL.STATE") or "").startswith("10 ")
             conn = info["connection"]
             ours = [conn] if conn and conn.startswith(PROFILE_PREFIX) and not conn.startswith(PROBE_PREFIX) else []
             if not conn:

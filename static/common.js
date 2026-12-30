@@ -29,6 +29,7 @@
     realFetch("api/meta", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (m) {
         if (!m) return;
+        if (m.net_pending) showNetPending(m.net_pending);
         // The same page links on every page, in the same order.
         var here = location.pathname.replace(/^.*\//, "");
         var who = document.getElementById("who");
@@ -54,6 +55,59 @@
         nav.insertBefore(a, nav.firstChild);
       }).catch(function () {});
   });
+  // A change to a port people reach this box through waits to be kept;
+  // administrators see it on every page, with Keep and Undo.
+  var pendTimer = null, pendPoll = null;
+  function showNetPending(p) {
+    var bar = document.getElementById("net-pending");
+    if (!p) {
+      if (bar) bar.remove();
+      clearInterval(pendTimer); clearInterval(pendPoll); pendTimer = pendPoll = null;
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "net-pending";
+      bar.className = "net-pending";
+      document.body.insertBefore(bar, document.body.firstChild);
+      bar.addEventListener("click", function (ev) {
+        var b = ev.target.closest("button[data-np]");
+        if (!b) return;
+        b.disabled = true;
+        realFetch("api/netpending/" + b.getAttribute("data-np"), { method: "POST", credentials: "same-origin" })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            showNetPending(d.pending);
+            if (d.last_change) alert(d.last_change.text);
+            if (window.WCNetChanged) window.WCNetChanged();
+          }).catch(function (e) { alert(e.message); b.disabled = false; });
+      });
+    }
+    var deadline = Date.now() + p.left * 1000;
+    var draw = function () {
+      var left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+      bar.innerHTML = "<b>Network change on " + p.iface + ":</b> " + escHtml(p.summary) + " (by " + escHtml(p.user) + "). " +
+        "Keep it if everything still works, or it undoes itself in <b>" + Math.floor(left / 60) + ":" + ("0" + left % 60).slice(-2) + "</b>. " +
+        '<button data-np="keep">Keep</button> <button data-np="undo" class="secondary">Undo now</button>';
+    };
+    draw();
+    clearInterval(pendTimer);
+    pendTimer = setInterval(draw, 1000);
+    if (!pendPoll) pendPoll = setInterval(window.WCNetPending, 5000);
+  }
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  window.WCNetPending = function () {
+    return realFetch("api/netpending", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        var had = !!document.getElementById("net-pending");
+        showNetPending(d.pending);
+        if (had && !d.pending && window.WCNetChanged) window.WCNetChanged();
+      }).catch(function () {});
+  };
   // Open a device's web page. how: "proxy" (through this box, on one of its
   // web page ports), "direct" (from this computer), or "auto": direct when the
   // device is on the LAN or this computer's subnet, else through the box.
