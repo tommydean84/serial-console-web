@@ -77,6 +77,35 @@ if have systemctl; then
     systemctl reset-failed 'webconsole*' 2>/dev/null
 fi
 
+# ---------------------------------------------------------------- Firefox policy
+# Take out only what install.sh added to Firefox's policies.json.
+if [ -f /etc/firefox/policies/policies.json ] && have python3; then
+    python3 - <<'EOF'
+import json, os
+path = "/etc/firefox/policies/policies.json"
+try:
+    with open(path) as f:
+        doc = json.load(f)
+except (OSError, ValueError):
+    raise SystemExit
+pol = doc.get("policies", {})
+inst = pol.get("Certificates", {}).get("Install", [])
+inst[:] = [c for c in inst if c != "/etc/webconsole/tls/webconsole-ca.crt"]
+if not inst:
+    pol.get("Certificates", {}).pop("Install", None)
+    if not pol.get("Certificates"):
+        pol.pop("Certificates", None)
+if pol.get("Homepage", {}).get("URL") == "https://localhost/":
+    pol.pop("Homepage")
+if pol:
+    with open(path, "w") as f:
+        json.dump(doc, f, indent=2)
+        f.write("\n")
+else:
+    os.remove(path)
+EOF
+fi
+
 # ---------------------------------------------------------------- TFTP firewall rule
 if have firewall-cmd && firewall-cmd --state >/dev/null 2>&1 &&
    firewall-cmd -q --permanent --query-port=69/udp 2>/dev/null; then

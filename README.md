@@ -112,10 +112,33 @@ port 8080 if that's taken, and warns about software that grabs USB serial adapte
 (brltty, ModemManager). It's meant for a box dedicated to this job; `--force` skips
 the stops if you know what you're doing.
 
-The installer sets up lighttpd with a self-signed certificate, the app in
+The installer sets up lighttpd with a certificate from the box's own small certificate
+authority (see [Certificate](#certificate)), the app in
 `/opt/webconsole`, settings in `/etc/webconsole/webconsole.env`, the systemd services,
 and on AlmaLinux the SELinux rules. Re-run it to upgrade; your settings and certificate
 are kept.
+
+#### Certificate
+
+The installer creates a certificate authority for the box (`/etc/webconsole/tls/webconsole-ca.crt`,
+its key readable by root only) and uses it to sign the page's certificate, which covers the
+hostname, `<hostname>.local`, `localhost` and the box's addresses at install time.
+Browsers warn until they trust that CA:
+
+* **Firefox on the box itself** (a desktop, e.g. Xfce, as a local fallback): if Firefox
+  is installed when you run `install.sh`, it gets a system policy
+  (`/etc/firefox/policies/policies.json`, merged with anything already there) that trusts
+  the CA and opens `https://localhost/` on start, for every user. Installed the desktop
+  later? Run `install.sh` again. `about:policies` in Firefox shows it.
+* **Laptops:** import `webconsole-ca.crt` as a trusted authority to drop the warning
+  there too, or accept the warning once per browser.
+* **Your own CA:** replace `webconsole.crt` and `webconsole.key`; the installer never
+  touches a certificate it didn't make.
+
+Boxes installed before this got a plain self-signed certificate. When `install.sh` finds
+one of those and Firefox is installed, it re-issues the certificate under the box's CA
+(the old files are kept as `.old`), so laptops that had accepted the old one warn once
+more.
 
 Firewall: ports 80 and 443 (plus 8101-8108 for device web pages, and for the file
 share UDP 69 and TCP 21, 50100-50119, 2222 and 2049) are opened in **firewalld** or **UFW**, whichever is installed
@@ -462,8 +485,8 @@ extra software. Set the name you want with `hostnamectl set-hostname <name>`. Th
 name works right away; a small watcher (`webconsole-avahi.path`) restarts avahi when
 the hostname changes. Use a different hostname on each box; if two match, avahi calls
 the second one `<name>-2.local`. It only works on the same subnet (mDNS doesn't cross
-routers), and some guest and corporate Wi-Fi blocks it. The self-signed certificate
-includes the `.local` name for new installs.
+routers), and some guest and corporate Wi-Fi blocks it. The box's certificate includes
+the `.local` name (certificates made before this don't; see [Certificate](#certificate)).
 
 **Saved connections (administrators)** lists NetworkManager's Ethernet and Wi-Fi
 connection profiles: **Add connection**, **Edit** (name, port, mode, addresses, gateway, DNS,
@@ -659,8 +682,12 @@ SSH), then install as above. That user can log in as an admin.
 Anyone who can log in can halt servers and reconfigure switches, so treat access like
 any console server.
 
-* Use HTTPS (HTTP redirects to it). Replace `/etc/webconsole/tls/webconsole.crt` and
-  `.key` with a certificate from your CA to avoid the browser warning.
+* Use HTTPS (HTTP redirects to it). Import the box's CA on your laptops, or replace
+  `/etc/webconsole/tls/webconsole.crt` and `.key` with a certificate from your own CA, to
+  avoid the browser warning (see [Certificate](#certificate)).
+* `/etc/webconsole/tls/webconsole-ca.key` can sign certificates any browser that trusts
+  the box's CA accepts; it's readable by root only, and the CA is limited to signing
+  server certificates directly (`pathlen:0`).
 * The backend listens on 127.0.0.1 only; keep it that way.
 * Limit who can reach the box with your firewall, e.g. firewalld rich rules or
   `$HTTP["remoteip"]` in the lighttpd config.

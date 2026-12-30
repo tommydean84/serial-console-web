@@ -281,17 +281,84 @@ else
     echo "polkit rules.d not found (old polkit): the System page buttons will be refused."
 fi
 
-if [ ! -f "$ETC/tls/webconsole.crt" ]; then
-    say "Creating self-signed TLS certificate (replace with your own CA's later)"
+# TLS: a small certificate authority of this box's own signs the page's
+# certificate. Browsers that trust the CA (Firefox on the box itself, below;
+# laptops that import webconsole-ca.crt) open the page without a warning.
+# Replace webconsole.crt/.key with your own CA's certificate any time; a
+# certificate that isn't ours is never touched.
+CA_CRT="$ETC/tls/webconsole-ca.crt"
+CA_KEY="$ETC/tls/webconsole-ca.key"
+HAVE_FIREFOX=
+command -v firefox-esr >/dev/null 2>&1 || command -v firefox >/dev/null 2>&1 && HAVE_FIREFOX=1
+make_cert() {
     FQDN=$(hostname -f 2>/dev/null || hostname)
-    SAN="DNS:$FQDN,DNS:$(hostname -s),DNS:$(hostname -s).local"
+    SAN="DNS:$FQDN,DNS:$(hostname -s),DNS:$(hostname -s).local,DNS:localhost,IP:127.0.0.1"
     for ip in $(hostname -I 2>/dev/null); do SAN="$SAN,IP:$ip"; done
-    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -sha256 \
-        -subj "/CN=$FQDN" -addext "subjectAltName=$SAN" \
-        -keyout "$ETC/tls/webconsole.key" -out "$ETC/tls/webconsole.crt" 2>/dev/null
+    if [ ! -f "$CA_CRT" ] || [ ! -f "$CA_KEY" ]; then
+        openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -sha256 \
+            -subj "/CN=webconsole CA $(hostname -s)" \
+            -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -keyout "$CA_KEY" -out "$CA_CRT" 2>/dev/null
+        chmod 0600 "$CA_KEY"
+        chmod 0644 "$CA_CRT"
+    fi
+    tmp=$(mktemp -d)
+    printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$SAN" > "$tmp/ext"
+    openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$FQDN" \
+        -keyout "$tmp/key" -out "$tmp/csr" 2>/dev/null
+    openssl x509 -req -in "$tmp/csr" -CA "$CA_CRT" -CAkey "$CA_KEY" -set_serial "0x$(openssl rand -hex 8)" \
+        -days 3650 -sha256 -extfile "$tmp/ext" -out "$tmp/crt" 2>/dev/null
+    install -m 0640 "$tmp/key" "$ETC/tls/webconsole.key"
+    install -m 0644 "$tmp/crt" "$ETC/tls/webconsole.crt"
+    rm -rf "$tmp"
+}
+ours_ca() { [ -f "$CA_CRT" ] && openssl verify -CAfile "$CA_CRT" "$ETC/tls/webconsole.crt" >/dev/null 2>&1; }
+self_signed() {
+    [ "$(openssl x509 -in "$ETC/tls/webconsole.crt" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" = \
+      "$(openssl x509 -in "$ETC/tls/webconsole.crt" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]
+}
+if [ ! -f "$ETC/tls/webconsole.crt" ]; then
+    say "Creating the TLS certificate (signed by this box's own CA; replace with your own CA's later)"
+    make_cert
+elif [ -n "$HAVE_FIREFOX" ] && self_signed && ! ours_ca; then
+    # Made by an older install. Firefox on the box can only be told to trust a
+    # CA, so re-issue it under one. Laptops that accepted the old certificate
+    # warn once more.
+    say "Re-issuing the self-signed TLS certificate under this box's own CA (for Firefox on this box)"
+    cp -p "$ETC/tls/webconsole.crt" "$ETC/tls/webconsole.crt.old"
+    cp -p "$ETC/tls/webconsole.key" "$ETC/tls/webconsole.key.old"
+    make_cert
 fi
 chown "root:$LIGHTTPD_USER" "$ETC/tls/webconsole.key"
 chmod 0640 "$ETC/tls/webconsole.key"
+
+# Firefox on the box itself (a desktop as a local fallback): trust this box's
+# CA and open the page on start. Merged into any policies.json already there.
+if [ -n "$HAVE_FIREFOX" ] && ours_ca; then
+    say "Setting up Firefox on this box to open https://localhost/ without a certificate warning"
+    mkdir -p /etc/firefox/policies
+    python3 - "$CA_CRT" <<'EOF'
+import json, os, sys
+path = "/etc/firefox/policies/policies.json"
+try:
+    with open(path) as f:
+        doc = json.load(f)
+except (OSError, ValueError):
+    doc = {}
+pol = doc.setdefault("policies", {})
+certs = pol.setdefault("Certificates", {}).setdefault("Install", [])
+if sys.argv[1] not in certs:
+    certs.append(sys.argv[1])
+pol.setdefault("Homepage", {"URL": "https://localhost/", "StartPage": "homepage"})
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+EOF
+fi
 
 # ---------------------------------------------------------------- lighttpd
 say "Configuring lighttpd"
