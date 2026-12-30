@@ -17,8 +17,10 @@ at a time.
 
 import asyncio
 import ipaddress
+import json
 import os
 import random
+import re
 import secrets
 import socket
 import struct
@@ -169,19 +171,59 @@ class Scan(object):
                 "done": self.done, "hosts": hosts, "notes": self.notes}
 
 
+MAX_ADDRESSES = 2 ** (32 - MAX_PREFIX) - 2
+
+
 def parse_target(text):
-    try:
-        net = ipaddress.ip_network(str(text).strip(), strict=False)
-    except ValueError:
-        raise ScanError("Enter a subnet like 192.168.0.0/24, or one address")
-    if net.version != 4:
-        raise ScanError("Only IPv4 subnets can be scanned")
-    if net.prefixlen < MAX_PREFIX:
-        raise ScanError("That's too big to scan here: /%d is the largest (up to %d addresses)" % (
-            MAX_PREFIX, 2 ** (32 - MAX_PREFIX) - 2))
-    if net.is_loopback or net.is_multicast:
-        raise ScanError("That subnet can't be scanned")
-    return net
+    """What to scan, from what someone typed: subnets (10.0.0.0/24), single
+    addresses, and ranges (10.0.0.5-10.0.0.50, or 10.0.0.5-50 for the last
+    number), separated by commas or spaces. Returns (label, [addresses])."""
+    parts = [p.strip() for p in re.split(r"[,\s]+", str(text or "")) if p.strip()]
+    if not parts:
+        raise ScanError("Enter a subnet (192.168.0.0/24), a range (192.168.0.10-50) or an address")
+    out, seen = [], set()
+
+    def v4(value):
+        try:
+            a = ipaddress.ip_address(value)
+        except ValueError:
+            raise ScanError("%s isn't an IPv4 address" % value)
+        if a.version != 4:
+            raise ScanError("Only IPv4 can be scanned")
+        return a
+
+    for p in parts:
+        if "-" in p:
+            a, b = p.split("-", 1)
+            first = v4(a)
+            last = v4(b) if "." in b else v4(a.rsplit(".", 1)[0] + "." + b)
+            if last < first:
+                raise ScanError("The range %s goes backwards" % p)
+            if int(last) - int(first) + 1 > MAX_ADDRESSES:
+                raise ScanError("The range %s is too big: up to %d addresses" % (p, MAX_ADDRESSES))
+            addrs = [ipaddress.IPv4Address(i) for i in range(int(first), int(last) + 1)]
+        elif "/" in p:
+            try:
+                net = ipaddress.ip_network(p, strict=False)
+            except ValueError:
+                raise ScanError("%s isn't a subnet like 192.168.0.0/24" % p)
+            if net.version != 4:
+                raise ScanError("Only IPv4 can be scanned")
+            if net.prefixlen < MAX_PREFIX:
+                raise ScanError("%s is too big to scan here: /%d is the largest (up to %d addresses)" % (
+                    p, MAX_PREFIX, MAX_ADDRESSES))
+            addrs = list(net.hosts()) if net.num_addresses > 2 else list(net)
+        else:
+            addrs = [v4(p)]
+        for a in addrs:
+            if a.is_loopback or a.is_multicast or a.is_unspecified:
+                raise ScanError("%s can't be scanned" % a)
+            if a not in seen:
+                seen.add(a)
+                out.append(a)
+        if len(out) > MAX_ADDRESSES:
+            raise ScanError("That's too many addresses: up to %d in one scan" % MAX_ADDRESSES)
+    return ", ".join(parts), out
 
 
 async def subnets(allowed=None):
@@ -205,18 +247,15 @@ async def subnets(allowed=None):
     return out
 
 
-async def is_lan(net, allowed=None):
-    """A scan counts as a LAN scan unless it stays inside a spare port's subnet."""
-    for s in await subnets(allowed):
-        if not s["lan"] and net.subnet_of(ipaddress.ip_network(s["subnet"])):
-            return False
-    return True
+async def is_lan(addrs, allowed=None):
+    """A scan counts as a LAN scan unless every address is inside a spare
+    port's subnet."""
+    spare = [ipaddress.ip_network(s["subnet"]) for s in await subnets(allowed) if not s["lan"]]
+    return not all(any(a in n for n in spare) for a in addrs)
 
 
-async def run(scan, net, own_ips):
-    loop = asyncio.get_event_loop()
-    targets = [str(h) for h in (net.hosts() if net.num_addresses > 2 else net)]
-    targets = [ip for ip in targets if ip not in own_ips]
+async def run(scan, addrs, own_ips):
+    targets = [str(a) for a in addrs if str(a) not in own_ips]
     scan.total = len(targets) * len(TCP_PORTS)
     try:
         await asyncio.gather(_udp_probes(scan, targets), _tcp_probes(scan, targets))
@@ -339,7 +378,10 @@ async def _fill_details(scan, targets):
     wanted = set(targets)
     # MACs: everything the probes made the box ARP for
     devs = set()
-    for ip in list(wanted)[:1]:
+    firsts = {}
+    for ip in targets:  # one route lookup per /24 is enough
+        firsts.setdefault(ip.rsplit(".", 1)[0], ip)
+    for ip in list(firsts.values())[:8]:
         for r in await netctl._ip_json("route", "get", ip):
             if r.get("dev") and not r.get("gateway"):
                 devs.add(r["dev"])
@@ -385,28 +427,28 @@ class Scanner(object):
     async def start(self, cidr, user, allowed=None, iface=None):
         if self.running():
             raise ScanError("A scan is already running (started by %s)" % self.current.user)
-        net = parse_target(cidr)
+        label, addrs = parse_target(cidr)
         own = set()
         for e in await netctl._ip_json("addr", "show"):
             for a in e.get("addr_info", []):
                 own.add(a.get("local"))
-        scan = Scan(str(net), user, iface)
+        scan = Scan(label, user, iface)
         self.current = scan
-        scan.task = asyncio.ensure_future(run(scan, net, own))
+        scan.task = asyncio.ensure_future(run(scan, addrs, own))
         return scan
 
     async def recheck(self, ip, user):
         """Probe one host again and update it in the last scan's results."""
         if self.running():
             raise ScanError("A scan is running; wait for it to finish")
-        net = parse_target(ip)
-        if net.num_addresses != 1:
+        label, addrs = parse_target(ip)
+        if len(addrs) != 1:
             raise ScanError("Re-check takes one address")
-        one = Scan(str(net), user)
-        await run(one, net, set())
+        one = Scan(label, user)
+        await run(one, addrs, set())
         last = self.current
+        ip = str(addrs[0])
         if last is not None:
-            ip = str(net.network_address)
             if ip in one.hosts and one.hosts[ip]["up"]:
                 old = last.hosts.get(ip, {})
                 new = one.hosts[ip]
@@ -418,8 +460,53 @@ class Scanner(object):
                 last.hosts[ip] = new
             elif ip in last.hosts:
                 last.hosts[ip]["noanswer"] = time.time()
-        return one.hosts.get(str(net.network_address))
+        return one.hosts.get(ip)
 
     def cancel(self):
         if self.running() and self.current.task:
             self.current.task.cancel()
+
+
+class SavedScans(object):
+    """Saved scan settings (name, what to scan, notes), shared by everyone,
+    in scans.json. Same rule as saved connections: console users can't
+    change or delete the ones an administrator saved."""
+
+    def __init__(self, path):
+        self.path = path
+        self.items = {}
+        try:
+            with open(path) as f:
+                for s in json.load(f).get("scans", []):
+                    if isinstance(s, dict) and s.get("id"):
+                        self.items[s["id"]] = s
+        except (OSError, ValueError):
+            pass
+
+    def _write(self):
+        tmp = self.path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"scans": list(self.items.values())}, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def list(self):
+        return sorted(self.items.values(), key=lambda s: s["name"].lower())
+
+    def upsert(self, data, sid=None, owner=None, owner_admin=False):
+        name = " ".join(str(data.get("name") or "").split())[:80]
+        if not name:
+            raise ScanError("Give the scan a name")
+        label, _ = parse_target(data.get("target"))
+        notes = str(data.get("notes") or "").strip()[:500]
+        old = self.items.get(sid) if sid else None
+        s = dict(old) if old else {"id": secrets.token_hex(4), "owner": owner, "owner_admin": bool(owner_admin),
+                                   "created": time.time()}
+        s.update(name=name, target=label, notes=notes)
+        self.items[s["id"]] = s
+        self._write()
+        return s
+
+    def delete(self, sid):
+        if self.items.pop(sid, None) is not None:
+            self._write()

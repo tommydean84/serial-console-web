@@ -66,7 +66,6 @@
         <label>Port <input name="port" type="number" min="1" max="65535" placeholder="623" style="width:6em"></label>
         <label>User <input name="user" placeholder="ADMIN" size="12" autocomplete="off"></label>
         <label data-kind="ipmi">Password <input name="password" type="password" size="12" autocomplete="new-password" placeholder="ask each time"></label>
-        <label>Name <input name="name" placeholder="optional label" size="18"></label>
       </div>
       <div class="form-row form-opts">
         <label data-kind="ipmi">Interface
@@ -75,6 +74,9 @@
         <label data-kind="ipmi">Cipher suite <input name="cipher" placeholder="auto" style="width:5em" title="Try 3 or 17 if the BMC refuses to connect"></label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="ignore_hostkey"> Ignore host key changes</label>
         <label class="tb-check" data-kind="ssh"><input type="checkbox" name="legacy"> Allow old algorithms (old switches)</label>
+      </div>
+      <div class="form-row">
+        <label>Name <input name="name" placeholder="optional label" size="32"></label>
       </div>
       <div class="form-row">
         <label class="notes-field">Notes <textarea name="notes" rows="1" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></textarea></label>

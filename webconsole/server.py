@@ -584,6 +584,7 @@ class Hub(object):
         self.sessions = {}  # key -> Session (serial: real device path)
         self.targets = TargetStore(os.path.join(cfg.state_dir, "targets.json"))
         self.scanner = scanner.Scanner()
+        self.saved_scans = scanner.SavedScans(os.path.join(cfg.state_dir, "scans.json"))
         self.share = None
         if cfg.enable_share:
             try:
@@ -1161,10 +1162,10 @@ def _scan_guard(request):
     return cfg, request.app["hub"].scanner
 
 
-async def _scan_allowed(request, cfg, net, data):
+async def _scan_allowed(request, cfg, addrs, data):
     """Console users may scan only the subnets of spare ports; a scan that
     reaches the LAN is for administrators, after a warning."""
-    if not await scanner.is_lan(net, cfg.net_ifaces):
+    if not await scanner.is_lan(addrs, cfg.net_ifaces):
         return None
     if not (auth.session_of(request) or {}).get("admin"):
         return _json_error("Only administrators can scan the LAN (anything outside the spare ports' subnets).", 403)
@@ -1187,11 +1188,11 @@ async def api_scan_start(request):
     data = await _body(request)
     user, ip = client_identity(request, cfg)
     try:
-        net = scanner.parse_target(data.get("cidr"))
-        refused = await _scan_allowed(request, cfg, net, data)
+        label, addrs = scanner.parse_target(data.get("cidr"))
+        refused = await _scan_allowed(request, cfg, addrs, data)
         if refused is not None:
             return refused
-        scan = await sc.start(str(net), user, cfg.net_ifaces, data.get("iface"))
+        scan = await sc.start(label, user, cfg.net_ifaces, data.get("iface"))
     except scanner.ScanError as e:
         return _json_error(str(e))
     log.warning("%s@%s started a network scan of %s", user, ip, scan.cidr)
@@ -1203,15 +1204,65 @@ async def api_scan_recheck(request):
     data = await _body(request)
     user, ip = client_identity(request, cfg)
     try:
-        net = scanner.parse_target(data.get("ip"))
-        refused = await _scan_allowed(request, cfg, net, dict(data, confirm_lan=True))
+        _, addrs = scanner.parse_target(data.get("ip"))
+        if len(addrs) != 1:
+            raise scanner.ScanError("Re-check takes one address")
+        refused = await _scan_allowed(request, cfg, addrs, dict(data, confirm_lan=True))
         if refused is not None:
             return refused
-        host = await sc.recheck(str(net.network_address), user)
+        host = await sc.recheck(str(addrs[0]), user)
     except scanner.ScanError as e:
         return _json_error(str(e))
     log.info("%s@%s re-checked %s", user, ip, data.get("ip"))
     return web.json_response({"host": host, "scan": sc.current.summary() if sc.current else None})
+
+
+async def api_saved_scans(request):
+    _scan_guard(request)
+    hub = request.app["hub"]
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
+    out = []
+    for s in hub.saved_scans.list():
+        p = dict(s)
+        p["can_edit"] = may_change(s, is_admin)
+        out.append(p)
+    return web.json_response({"scans": out})
+
+
+async def api_saved_scan_save(request):
+    cfg, _ = _scan_guard(request)
+    hub = request.app["hub"]
+    data = await _body(request)
+    sid = request.match_info.get("sid")
+    is_admin = bool((auth.session_of(request) or {}).get("admin"))
+    user, ip = client_identity(request, cfg)
+    old = hub.saved_scans.items.get(sid) if sid else None
+    if sid and not old:
+        return _json_error("That saved scan no longer exists.", 404)
+    if old and not may_change(old, is_admin):
+        return _json_error("Only administrators can change scans an administrator saved.", 403)
+    try:
+        s = hub.saved_scans.upsert(data, sid, owner=user, owner_admin=is_admin)
+    except scanner.ScanError as e:
+        return _json_error(str(e))
+    except OSError as e:
+        return _json_error("cannot save: %s" % e, 500)
+    log.info("%s@%s saved scan %s (%s)", user, ip, s["name"], s["target"])
+    return web.json_response({"scan": s})
+
+
+async def api_saved_scan_delete(request):
+    cfg, _ = _scan_guard(request)
+    hub = request.app["hub"]
+    s = hub.saved_scans.items.get(request.match_info["sid"])
+    if not s:
+        return _json_error("That saved scan no longer exists.", 404)
+    if not may_change(s, bool((auth.session_of(request) or {}).get("admin"))):
+        return _json_error("Only administrators can delete scans an administrator saved.", 403)
+    hub.saved_scans.delete(s["id"])
+    user, ip = client_identity(request, cfg)
+    log.info("%s@%s deleted saved scan %s", user, ip, s["name"])
+    return web.json_response({"ok": True})
 
 
 async def api_scan_cancel(request):
@@ -1571,6 +1622,10 @@ def make_app(cfg=None):
     r.add_post("/api/scan", api_scan_start)
     r.add_post("/api/scan/recheck", api_scan_recheck)
     r.add_post("/api/scan/cancel", api_scan_cancel)
+    r.add_get("/api/scans", api_saved_scans)
+    r.add_post("/api/scans", api_saved_scan_save)
+    r.add_put("/api/scans/{sid}", api_saved_scan_save)
+    r.add_delete("/api/scans/{sid}", api_saved_scan_delete)
     r.add_get("/api/share", api_share)
     r.add_post("/api/share/settings", api_share_settings)
     r.add_post("/api/share/upload", api_share_upload)

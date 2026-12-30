@@ -317,9 +317,15 @@ webconsole, run `install.sh` again so it adds dnsmasq.
 ### Scanner
 
 The **Scanner** page (header link, or **Scanner** on a port of the Network Connections
-page) finds what's on one subnet. Pick a port's subnet or type a subnet or single
-address, and press **Scan**. It runs once, only when you press it; nothing scans in the
-background.
+page) finds what's on one subnet. Pick a port's subnet, or choose "Other" and type
+subnets, ranges or addresses separated by commas (`192.168.0.0/24`,
+`10.0.0.10-10.0.0.50`, `10.0.0.10-50` for the last number, `192.168.1.252`), and press
+**Scan**. It runs once, only when you press it; nothing scans in the background.
+
+**Saved scans** keep a name, what to scan and notes (e.g. which port to plug into), like
+saved connections: **Save…** next to Scan, or **New saved scan**, then **Scan** on the
+saved one runs it. They're shared by everyone; console users can't edit or delete the
+ones an admin saved.
 
 For every address it checks TCP 22, 23, 80, 443, 2200, 3389, 5900, 8080 and 8443, and
 sends three UDP probes: an IPMI ping (623), a DHCPINFORM that only DHCP servers answer
@@ -336,7 +342,7 @@ filled in) and **Re-check**, which probes just that host again.
 
 Limits, so a scan stays polite:
 
-* Up to a /22 (1022 addresses), at about 400 connection attempts a second, and one
+* Up to 1022 addresses (a /22), at about 400 connection attempts a second, and one
   scan at a time for the whole box.
 * Console users can scan only the subnets of spare ports. Anything else counts as the
   LAN: only admins can scan it, after a warning, because a sweep can set off an

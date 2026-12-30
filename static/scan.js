@@ -47,7 +47,7 @@
     sel.value = first >= 0 ? String(first) : "custom";
     syncPicker();
     $("scan-help").innerHTML = "Checks TCP " + info.tcp_ports.join(", ") + " and UDP 623 (IPMI), 67 (DHCP) and 137 (NetBIOS name) on every address, " +
-      "then reads MACs, vendors and names. Up to /" + info.max_prefix + ". It runs once, only when you press Scan." +
+      "then reads MACs, vendors and names. Up to /" + info.max_prefix + " (1022 addresses); \u201cOther\u201d also takes ranges like 192.168.0.10-50 and lists separated by commas. It runs once, only when you press Scan." +
       (info.admin ? " Scanning the LAN can set off an intrusion detection system: tell the network team first." :
         " Console users can scan the subnets of spare ports; LAN scans are for administrators.");
   }
@@ -142,7 +142,7 @@
 
   function start(confirmLan) {
     var body = chosen();
-    if (!body.cidr) { msg("Enter a subnet like 192.168.0.0/24, or one address.", true); return; }
+    if (!body.cidr) { msg("Enter a subnet (192.168.0.0/24), a range (192.168.0.10-50) or an address.", true); return; }
     if (confirmLan) body.confirm_lan = true;
     msg("");
     api("POST", "api/scan", body).then(function (d) {
@@ -203,6 +203,73 @@
       });
     }
   });
+  // ------------------------------------------------------------------ saved scans
+  var saved = [];
+  var sform = $("saved-form");
+  function growNotes() {
+    var n = sform.notes;
+    n.style.height = "auto";
+    n.style.height = n.scrollHeight + 2 + "px";
+  }
+  function showSaved(s, target) {
+    sform.reset();
+    $("saved-msg").textContent = "";
+    sform.id.value = s ? s.id : "";
+    sform.name.value = s ? s.name : "";
+    sform.target.value = s ? s.target : (target || "");
+    sform.notes.value = s ? s.notes : "";
+    sform.hidden = false;
+    growNotes();
+    (sform.name.value ? sform.notes : sform.name).focus();
+    $("saved-panel").scrollIntoView({ block: "nearest" });
+  }
+  function loadSaved() {
+    return api("GET", "api/scans").then(function (d) {
+      saved = d.scans || [];
+      $("saved").innerHTML = saved.length ? saved.map(function (s) {
+        return '<div class="port target" data-sid="' + esc(s.id) + '"><div class="port-main">' +
+          '<div class="port-title">' + esc(s.name) + " <code>" + esc(s.target) + "</code>" +
+          (s.can_edit ? "" : ' <span class="badge" title="Saved by an administrator. Only administrators can edit or delete it.">admin</span>') +
+          "</div>" + (s.notes ? '<div class="port-sub target-notes">' + esc(s.notes) + "</div>" : "") + "</div>" +
+          '<div class="port-actions"><button data-sact="scan">Scan</button>' +
+          (s.can_edit ? '<button data-sact="edit" class="secondary">Edit</button><button data-sact="delete" class="secondary">\u2715</button>' : "") +
+          "</div></div>";
+      }).join("") : '<p class="muted">None yet. Use \u201cSave\u2026\u201d next to Scan, or \u201cNew saved scan\u201d.</p>';
+    }).catch(function (e) { $("saved").innerHTML = '<p class="error">' + esc(e.message) + "</p>"; });
+  }
+  $("saved").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-sact]");
+    if (!b) return;
+    var s = saved.filter(function (x) { return x.id === b.closest("[data-sid]").getAttribute("data-sid"); })[0];
+    if (!s) return;
+    var act = b.getAttribute("data-sact");
+    if (act === "scan") {
+      $("scan-subnet").value = "custom";
+      syncPicker();
+      $("scan-cidr").value = s.target;
+      start(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (act === "edit") {
+      showSaved(s);
+    } else if (act === "delete" && confirm("Delete the saved scan \u201c" + s.name + "\u201d?")) {
+      api("DELETE", "api/scans/" + encodeURIComponent(s.id)).then(loadSaved).catch(function (e) { alert(e.message); });
+    }
+  });
+  sform.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var id = sform.id.value;
+    api(id ? "PUT" : "POST", "api/scans" + (id ? "/" + encodeURIComponent(id) : ""),
+        { name: sform.name.value, target: sform.target.value, notes: sform.notes.value }).then(function () {
+      sform.hidden = true;
+      return loadSaved();
+    }).catch(function (e) { $("saved-msg").textContent = e.message; });
+  });
+  sform.notes.addEventListener("input", growNotes);
+  $("saved-cancel").addEventListener("click", function () { sform.hidden = true; });
+  $("saved-new").addEventListener("click", function () { showSaved(null); });
+  $("scan-save").addEventListener("click", function () { showSaved(null, chosen().cidr); });
+  loadSaved();
+
   $("scan-form").addEventListener("submit", function (ev) { ev.preventDefault(); start(false); });
   $("scan-stop").addEventListener("click", function () { api("POST", "api/scan/cancel").then(watch); });
   $("scan-subnet").addEventListener("change", syncPicker);

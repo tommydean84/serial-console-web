@@ -20,15 +20,39 @@
       <label>Subnet
         <select id="scan-subnet"></select>
       </label>
-      <label id="cidr-field" hidden>Subnet or address
-        <input id="scan-cidr" placeholder="192.168.0.0/24" size="20" spellcheck="false">
+      <label id="cidr-field" hidden>Subnet, range or address
+        <input id="scan-cidr" placeholder="192.168.0.0/24 or 192.168.0.10-50" size="30" spellcheck="false">
       </label>
       <button id="scan-go" type="submit">Scan</button>
+      <button id="scan-save" type="button" class="secondary" title="Save these scan settings with a name and notes">Save&hellip;</button>
       <button id="scan-stop" type="button" class="danger" hidden>Stop</button>
     </form>
     <p class="hint" id="scan-help"></p>
     <div id="scan-progress" hidden><progress id="scan-bar" max="100" value="0"></progress> <span id="scan-text"></span></div>
     <p id="scan-msg" class="hint" hidden></p>
+  </section>
+
+  <section class="panel" id="saved-panel">
+    <div class="panel-head">
+      <h2>Saved scans</h2>
+      <button id="saved-new" class="secondary">New saved scan</button>
+    </div>
+    <form id="saved-form" class="target-form" hidden autocomplete="off">
+      <input type="hidden" name="id">
+      <div class="form-row">
+        <label>Name <input name="name" required size="32" placeholder="e.g. Rack 12 BMCs"></label>
+        <label>What to scan <input name="target" required size="36" spellcheck="false" placeholder="192.168.0.0/24, 10.0.0.10-50"></label>
+      </div>
+      <div class="form-row">
+        <label class="notes-field">Notes <textarea name="notes" rows="1" maxlength="500" placeholder="optional: which port to plug into, what's there"></textarea></label>
+      </div>
+      <div class="form-actions">
+        <button type="submit">Save</button>
+        <button type="button" id="saved-cancel" class="secondary">Cancel</button>
+        <span id="saved-msg" class="error"></span>
+      </div>
+    </form>
+    <div id="saved"><p class="muted">None yet. Use "Save…" next to Scan, or "New saved scan".</p></div>
   </section>
 
   <section class="panel" id="results-panel" hidden>
