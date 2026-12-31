@@ -150,6 +150,9 @@
     if (!p) p = { mode: guardedPort || i.wireless ? "dhcp-client" : (MODE_ORDER.indexOf(i.mode) >= 0 ? i.mode : "dhcp-server"),
       addresses: i.profile_addresses || "", gateway: "", dns: "", default_route: false };
     if (modes.indexOf(p.mode) < 0) p.mode = "dhcp-client";
+    // A spare port is usually a BMC cable: it must not become the box's way out
+    // unless you mean it, so Default route starts unticked there.
+    if (!guardedPort) p.default_route = false;
     var why = guardedPort ? "People reach this box through this port, so a change that could cut them off undoes itself after 3 minutes unless someone presses Keep." :
       !i.carrier && !i.wireless ? "Nothing is plugged in, so the settings are saved and start when a cable is. Use Gateway, DNS and Default route for a network you\u2019ll reach the box through later; leave them empty for a cable to a BMC." :
       "Use Gateway, DNS and Default route for a network you\u2019ll reach the box through; leave them empty for a cable to a BMC.";

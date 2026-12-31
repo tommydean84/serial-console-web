@@ -467,8 +467,9 @@ Ports NetworkManager doesn't manage (set up in `/etc/network/interfaces` or netp
 can't be changed here.
 
 Administrators get the same full form on spare ports too, plus DHCP server mode and
-**Find BMCs**. Leave gateway, DNS and default route empty for a cable to a BMC, or fill
-them in for a network you'll reach the box through later.
+**Find BMCs**. **Default route** starts unticked there; leave it and the gateway and DNS
+empty for a cable to a BMC, or fill them in for a network you'll reach the box through
+later.
 
 **Taking the box to another network (headless).** Set it up before you leave, without
 cutting yourself off:
