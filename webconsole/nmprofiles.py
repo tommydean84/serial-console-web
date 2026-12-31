@@ -15,6 +15,7 @@ the box.
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -378,6 +379,49 @@ class Guard(object):
     def __init__(self):
         self.pending = None
         self.last = None   # {"text", "ok", "time"}: how the last guarded change ended
+        self.path = None   # file the waiting change is written to, so a restart can undo it
+
+    # A change waiting for Keep is written to disk: if the box (or this
+    # service) restarts before anyone keeps it, startup undoes it.
+    def save(self):
+        if not self.path:
+            return
+        p = self.pending
+        try:
+            if p is None:
+                if os.path.exists(self.path):
+                    os.remove(self.path)
+                return
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"dev": p.dev, "user": p.user, "ip": p.ip, "summary": p.summary,
+                           "snapshot": p.snapshot, "created": p.created, "started": p.started}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+        except OSError as e:
+            log.warning("couldn't write the waiting network change down: %s", e)
+
+    async def recover(self):
+        """At startup: undo a change that was still waiting for Keep when the
+        box or the service went down."""
+        if not self.path or not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            os.remove(self.path)
+            return
+        for _ in range(30):   # NetworkManager may still be starting
+            rc, out, _ = await run("nmcli", "-t", "-f", "RUNNING", "general")
+            if rc == 0 and "running" in out:
+                break
+            await asyncio.sleep(2)
+        p = Pending(d["dev"], d.get("user", "?"), d.get("ip", "?"), d.get("summary", ""), d["snapshot"],
+                    d.get("created", []), 0)
+        await self.undo(p, why="the box restarted before anyone kept it")
+        self.save()
 
     async def snapshot(self, dev, uuids):
         snap = {"active": await active_uuid(dev), "profiles": {}}
@@ -397,6 +441,7 @@ class Guard(object):
         if self.pending:
             raise NetError("Another network change (on %s) is waiting to be kept or undone" % self.pending.dev)
         self.pending = pending
+        self.save()
         pending.task = asyncio.ensure_future(self._timer(pending))
         log.warning("%s@%s changed %s (%s); it undoes itself in %d s unless kept",
                     pending.user, pending.ip, pending.dev, pending.summary, int(pending.deadline - time.time()))
@@ -416,6 +461,7 @@ class Guard(object):
         if not p.applied:
             raise NetError("The change is still being applied; try again in a moment")
         self.pending = None
+        self.save()
         if p.task:
             p.task.cancel()
         self.last = {"text": "%s kept the change to %s (%s)." % (user, p.dev, p.summary), "ok": True, "time": time.time()}
@@ -430,6 +476,12 @@ class Guard(object):
             if p.task and p.task is not asyncio.current_task():
                 p.task.cancel()
         errors = []
+        try:
+            return await self._restore(p, why, errors)
+        finally:
+            self.save()
+
+    async def _restore(self, p, why, errors):
         for uuid, keys in p.snapshot["profiles"].items():
             args = []
             for k in SNAP_KEYS + SECRET_KEYS:

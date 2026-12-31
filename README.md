@@ -431,7 +431,9 @@ Safeguards, so the page can't cut anyone off or disturb the LAN:
 * Before DHCP server mode starts, the port is tried as a DHCP client for about 8
   seconds. If a DHCP server answers, the port is on a real network, probably the LAN,
   so the change is refused and the port is left off. If the port has no link yet,
-  this check can't run: plug it only into a BMC, never into the LAN.
+  this check can't run: plug it only into a BMC, never into the LAN. The same check runs
+  when a saved connection in DHCP server mode is put to use on a port (**Use**, or
+  changing an active one to DHCP server); if it fails the port is put back as it was.
 
 **The box's own ports (administrators).** On the uplink, and on any port a web session
 comes in through, **Edit** offers DHCP client, Static IP (addresses, gateway, DNS
@@ -448,6 +450,9 @@ Either way the old settings are written down first. Every page shows administrat
 bar with **Keep** and **Undo now** and a countdown; unless someone presses **Keep**
 within 3 minutes (from the old address or the new one), the old settings come back by
 themselves, so a typo can't strand the box. Only one such change can wait at a time.
+The waiting change is written to disk too: if the box loses power, is restarted or the
+service restarts before anyone presses **Keep**, the old settings are put back as it
+starts up.
 Ports NetworkManager doesn't manage (set up in `/etc/network/interfaces` or netplan)
 can't be changed here.
 

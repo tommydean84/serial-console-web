@@ -1120,11 +1120,30 @@ async def _guarded(request, dev, new_fields, apply, summary_text, current_mode=N
             return
         p.created = created
         p.applied = True
+        nmprofiles.GUARD.save()
         p.result = msg
         log.warning("%s@%s network: %s on %s: %s", user, ip, summary_text, dev, msg)
     asyncio.ensure_future(later())
     return web.json_response({"message": "Applying\u2026", "level": verdict["level"], "assessment": verdict["message"],
                               "pending": p.view()})
+
+
+async def _no_other_dhcp_server(dev, old_uuid):
+    """Before a saved connection in DHCP server mode starts on dev: the same
+    check as the quick mode. If a DHCP server already answers there, put the
+    port back as it was and refuse."""
+    if netctl._read("/sys/class/net/%s/carrier" % dev) != "1":
+        return
+    offered = await netctl.dhcp_server_on(dev)
+    if not offered:
+        return
+    if old_uuid:
+        await netctl.run("nmcli", "connection", "up", old_uuid, "ifname", dev, timeout=60)
+    else:
+        await netctl.run("nmcli", "device", "disconnect", dev)
+    raise netctl.NetError("Refused: a DHCP server already answers on %s (it offered %s), so the port is on a network "
+                          "that has one, probably the LAN. Serving DHCP there would hand out wrong addresses to "
+                          "other machines. %s was left as it was." % (dev, offered, dev))
 
 
 async def api_net_port(request):
@@ -1238,6 +1257,8 @@ async def api_net_profile_save(request):
 
     async def apply():
         base = ["connection.id", f["name"], "connection.interface-name", f["iface"]]
+        if uuid and dev and f["mode"] == "dhcp-server" and cur["mode"] != "dhcp-server":
+            await _no_other_dhcp_server(dev, uuid)
         if uuid:
             if wifi:
                 base += wargs
@@ -1321,6 +1342,8 @@ async def api_net_profile_action(request):
                 pass
 
         async def apply():
+            if cur["mode"] == "dhcp-server" and old != uuid:
+                await _no_other_dhcp_server(dev, old)
             rc, out, e = await netctl.run("nmcli", "connection", "up", uuid, "ifname", dev, timeout=60)
             if rc != 0:
                 raise netctl.NetError((e or out).strip() or "couldn't bring it up")
@@ -2323,6 +2346,9 @@ def make_app(cfg=None):
 
     async def on_startup(app):
         app["kicker"] = asyncio.ensure_future(auth.kick_idle_sockets_task(app["hub"], sessions)())
+        if cfg.enable_net and nmprofiles.have_nm():
+            nmprofiles.GUARD.path = os.path.join(cfg.state_dir, "net-pending.json")
+            app["net_recover"] = asyncio.ensure_future(nmprofiles.GUARD.recover())
         sh = app["hub"].share
         if sh:
             sh.sessions = sessions
