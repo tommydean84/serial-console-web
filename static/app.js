@@ -82,13 +82,13 @@
       if (s && s.controller) {
         state = '<span class="badge busy">In use</span> by <b>' + esc(s.controller.user) + "</b> from " +
           esc(s.controller.ip) + " for " + ago(s.controller.since) + " at " + esc(s.summary) +
-          (s.viewers.length ? " · " + s.viewers.length + " watching" : "");
+          (s.viewers.length ? " " + window.WCWatchers(s.viewers) : "");
         actions = (meta.allow_view ? '<button data-port="' + esc(p.id) + '" data-mode="view" class="secondary">Watch</button>' : "") +
           (meta.allow_takeover ? (mayForce(s.controller) ?
             '<button data-port="' + esc(p.id) + '" data-mode="takeover" class="danger">Take over</button>' :
             '<button data-port="' + esc(p.id) + '" data-mode="takeover" data-ask="1">Ask for control</button>') : "");
       } else if (s) {
-        state = '<span class="badge busy">Open</span> (watchers only) at ' + esc(s.summary);
+        state = '<span class="badge busy">Open</span> (watchers only) at ' + esc(s.summary) + " " + window.WCWatchers(s.viewers);
         actions = '<button data-port="' + esc(p.id) + '" data-mode="takeover">Take control</button>';
       } else {
         state = '<span class="badge free">Free</span>';

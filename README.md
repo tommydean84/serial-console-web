@@ -248,6 +248,8 @@ under each port on the page; no restart needed.
   asked. Admins can **Take over** from console users without asking, and anyone can
   take a port back from their own other tab. minicom, screen and picocom on the box
   also see the port as busy.
+* A **n watching** badge next to a terminal's status (and on the main page) shows how
+  many people are watching; hover over it for their names and addresses.
 
 ### Several devices at once
 

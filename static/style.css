@@ -299,3 +299,4 @@ pre.tool-out { background: #0b0e14; border: 1px solid var(--line); border-radius
 .port-form label.tb-check, .profile-form label.tb-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; padding-bottom: 6px; }
 .use-pick { display: inline-flex; gap: 4px; }
 .use-pick select { padding: 2px 4px; }
+.badge.watchers { cursor: help; border-style: dashed; }

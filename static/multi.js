@@ -38,7 +38,7 @@
         '<label class="tb-check pane-sync" title="Include this pane in broadcast typing and the command box"><input type="checkbox" checked> Sync</label>' +
         '<span class="pane-title">' + esc(portId) + '</span>' +
         '<span class="badge pane-role"></span>' +
-        '<span class="badge pane-conn"></span>' +
+        '<span class="badge pane-conn"></span><span class="pane-watch"></span>' +
         '<span class="tb-spacer"></span>' +
         '<input class="logname pane-logname">' +
         '<button class="secondary pane-save" title="Download everything this pane received since it opened or its log was restarted">Save log</button>' +
@@ -184,6 +184,7 @@
       this.q(".pane-break").hidden = !this.session.supports_break;
     }
     this.el.classList.toggle("readonly", !!this.role && !ctl);
+    this.q(".pane-watch").innerHTML = this.session ? window.WCWatchers(this.session.viewers, this.me && this.me.id) : "";
     updateCounts();
   };
   Pane.prototype.setConn = function (state) {

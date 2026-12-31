@@ -204,6 +204,7 @@
     var b = $("btn-control");
     b.hidden = !myRole;
     b.textContent = ctl ? "Release control" : mustAsk() ? "Ask for control" : "Take control";
+    $("watchers").innerHTML = session ? window.WCWatchers(session.viewers, me && me.id) : "";
     if (session) {
       portId = session.port;
       $("title").textContent = portId + "  " + session.summary;

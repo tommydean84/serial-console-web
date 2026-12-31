@@ -159,6 +159,22 @@
     if (a) { ev.preventDefault(); window.WCLogout(); }
   });
 
+  // "n watching" badge with the watchers' names on hover. viewers: the
+  // session's viewer list; meId: leave out this browser's own connection.
+  window.WCWatchers = function (viewers, meId) {
+    var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
+    var list = (viewers || []).filter(function (v) { return v.id !== meId; });
+    if (!list.length) return "";
+    var count = {}, order = [];
+    list.forEach(function (v) {
+      var k = v.user + " (" + v.ip + ")";
+      if (!count[k]) { count[k] = 0; order.push(k); }
+      count[k]++;
+    });
+    var names = order.map(function (k) { return count[k] > 1 ? k + " \u00d7" + count[k] : k; });
+    return '<span class="badge watchers" tabindex="0" title="Watching: ' + esc(names.join(", ")) + '">' + list.length + " watching</span>";
+  };
+
   // Keep popovers (Transfer, Options, Power, Web ...) on screen at any zoom:
   // slide them sideways back inside the window, and let a tall one scroll
   // instead of running off the bottom.

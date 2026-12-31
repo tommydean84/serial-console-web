@@ -90,7 +90,8 @@
       var busy = sessions.filter(function (s) { return s.controller; })[0];
       if (t.kind === "ipmi" && busy) {
         state = '<span class="badge busy">In use</span> by <b>' + esc(busy.controller.user) + "</b> from " +
-          esc(busy.controller.ip) + " for " + WC().ago(busy.controller.since);
+          esc(busy.controller.ip) + " for " + WC().ago(busy.controller.since) +
+          (busy.viewers && busy.viewers.length ? " " + window.WCWatchers(busy.viewers) : "");
         actions += (meta.allow_view ? '<button data-act="view" class="secondary">Watch</button>' : "") +
           (meta.allow_takeover ? (WC().mayForce(busy.controller) ? '<button data-act="takeover" class="danger">Take over</button>' :
             '<button data-act="takeover" data-ask="1">Ask for control</button>') : "");
