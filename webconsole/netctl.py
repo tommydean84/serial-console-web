@@ -108,6 +108,26 @@ async def in_use(clients):
     return out
 
 
+async def routed_clients(clients):
+    """Labels of the clients ([(user, ip, is_me)]) this box reaches through a
+    router (a gateway), not on a directly connected subnet."""
+    out = []
+    for user, ip, me in clients:
+        ip = str(ip or "")
+        if ip.startswith("::ffff:"):
+            ip = ip[7:]
+        try:
+            if ipaddress.ip_address(ip).is_loopback:
+                continue
+        except ValueError:
+            continue
+        for r in await _ip_json("route", "get", ip):
+            if r.get("gateway"):
+                out.append(("you (%s, %s)" if me else "%s (%s)") % (user, ip))
+            break
+    return out
+
+
 async def _subnets_elsewhere(name):
     """[(network, iface)] for every IPv4 subnet configured on or routed to a
     port other than name."""

@@ -429,7 +429,12 @@ Safeguards, so the page can't cut anyone off or disturb the LAN:
 * A port that carries the default route, or that any logged-in user's browser comes in
   through, can only be changed by an administrator (see below).
 * An address that overlaps a subnet already on another port (your LAN, docker, etc.)
-  is refused.
+  is refused, in every form (quick modes, the full form, **Use** of a saved connection),
+  whenever the port has a link. A port with nothing plugged in may reuse a subnet,
+  since it's often being set up for another network.
+* Giving a spare port a **default route** while someone is logged in through a router
+  is treated like a change to the uplink: it could take the box's way out away from
+  them, so it gets the warning and the 3-minute undo below.
 * Before DHCP server mode starts, the port is tried as a DHCP client for about 8
   seconds. If a DHCP server answers, the port is on a real network, probably the LAN,
   so the change is refused and the port is left off. If the port has no link yet,
@@ -447,6 +452,9 @@ applying, the page says what the change means for you:
 * **Changes the network** (a new address, DHCP when the address may change, no gateway
   when you come in through a router, or Off): you're warned, and told the new address
   to open if there is one.
+
+The confirmation also names everyone else logged in through that port, e.g. *Also
+logged in through it: alice (10.0.0.7)*.
 
 Either way the old settings are written down first. Every page shows administrators a
 bar with **Keep** and **Undo now** and a countdown; unless someone presses **Keep**

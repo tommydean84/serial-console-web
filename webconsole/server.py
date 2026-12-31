@@ -1060,11 +1060,27 @@ async def _guarded(request, dev, new_fields, apply, summary_text, current_mode=N
     clients = _connected_clients(request)
     protected = (await nmprofiles.protected_ports(clients)).get(dev) if dev else None
     data = request["net_body"]
+    route_risk = []
+    if dev and not protected and new_fields and new_fields.get("default_route") and \
+            new_fields.get("mode") in ("static", "dhcp-client") and \
+            netctl._read("/sys/class/net/%s/carrier" % dev) == "1":
+        # A default route on a port that had none can take the box's way out
+        # away from the uplink: people who come in through a router would
+        # lose it. Guard the change like one on the uplink.
+        route_risk = await netctl.routed_clients(clients)
+        if route_risk:
+            protected = ["default route"] + route_risk
     verdict = await nmprofiles.assess(dev, new_fields, _box_host(request), ip, current_mode) if dev else \
         {"level": "info", "message": "Not active on any port, so nothing changes until it's used.", "new_url": None}
     if dev and not protected and not (new_fields and new_fields.get("mode") == "dhcp-server"):
         verdict = {"level": "info", "new_url": None,
                    "message": "Nobody reaches this box through %s, so nothing else is affected." % dev}
+    elif route_risk:
+        verdict = {"level": "warn", "new_url": None,
+                   "message": "This gives %s a default route, so the box may start sending its traffic out of %s "
+                              "instead of the uplink. People who reach it through a router (%s) could lose the "
+                              "connection, so the old settings come back after %s unless someone keeps it."
+                              % (dev, dev, ", ".join(route_risk), nmprofiles._wait_text())}
     if data.get("dry_run"):
         verdict["protected"] = protected or []
         verdict["guarded"] = bool(protected)
@@ -1128,6 +1144,20 @@ async def _guarded(request, dev, new_fields, apply, summary_text, current_mode=N
                               "pending": p.view()})
 
 
+async def _overlap_now(dev, f):
+    """Refuse addresses on dev that overlap a subnet on another port, when the
+    change takes effect now (dev has a link). A port with nothing plugged in
+    may be set up for another network, which can reuse a subnet in use here."""
+    if not dev or not f or f.get("mode") not in ("static", "dhcp-server") or not f.get("addresses"):
+        return
+    wireless = os.path.exists("/sys/class/net/%s/wireless" % dev)
+    if not wireless and netctl._read("/sys/class/net/%s/carrier" % dev) != "1":
+        return
+    if wireless and not await nmprofiles.active_uuid(dev):
+        return
+    await netctl.check_overlap(dev, ",".join(f["addresses"]))
+
+
 async def _no_other_dhcp_server(dev, old_uuid):
     """Before a saved connection in DHCP server mode starts on dev: the same
     check as the quick mode. If a DHCP server already answers there, put the
@@ -1169,6 +1199,10 @@ async def api_net_port(request):
         saved = await nmprofiles.saved_for_port(dev, netctl.mac_of(dev))
         if wireless and not saved:
             return _json_error("%s isn't connected to a Wi-Fi network. Add one under Saved connections." % dev)
+    try:
+        await _overlap_now(dev, f)
+    except netctl.NetError as e:
+        return _json_error(str(e))
     current_mode = None
     if uuid:
         request["net_touch"] = [uuid]
@@ -1254,6 +1288,10 @@ async def api_net_profile_save(request):
     dev = cur["device"] if cur and cur["active"] else None
     if dev:
         request["net_touch"] = [uuid]
+        try:
+            await _overlap_now(dev, f)
+        except netctl.NetError as e:
+            return _json_error(str(e))
 
     async def apply():
         base = ["connection.id", f["name"], "connection.interface-name", f["iface"]]
@@ -1333,6 +1371,11 @@ async def api_net_profile_action(request):
         dev = str(data.get("iface") or cur["iface"] or "")
         if dev not in _ports(cfg):
             return _json_error("Pick the port to use %s on" % cur["name"])
+        if fields["mode"] in ("static", "dhcp-server") and fields["addresses"]:
+            try:
+                await netctl.check_overlap(dev, ",".join(fields["addresses"]))
+            except netctl.NetError as e:
+                return _json_error(str(e))
         cm = None
         old = await nmprofiles.active_uuid(dev)
         if old:

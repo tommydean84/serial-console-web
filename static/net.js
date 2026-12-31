@@ -202,6 +202,9 @@
     var q = Object.assign({}, body, { dry_run: true });
     return api("POST", url, q).then(function (v) {
       var forGood = noUndo && v.guarded;
+      // Name the other people this can cut off (the box knows who comes in where).
+      var others = (v.protected || []).filter(function (x) { return x !== "uplink" && x !== "default route" && x.indexOf("you ") !== 0; });
+      if (others.length) v.message += "\n\nAlso logged in through it: " + others.join(", ") + ".";
       var text = label + "\n\n" + v.message;
       if (forGood) text = "\u26a0 " + label + "\n\n" + v.message.replace(/,? ?(or|and press Keep, or) the old settings come back after [^.]*\./, ".") +
         "\n\nMoving the box is ticked: this change stays even if this page loses the box. If it\u2019s wrong, you\u2019ll need a screen and keyboard on the box to fix it.\n\nApply it for good?";
