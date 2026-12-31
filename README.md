@@ -196,6 +196,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_SESSION_IDLE_HOURS` | `1` | Log out after this long with no visible page and no open terminal (an open page refreshes itself, so it keeps the login alive) |
 | `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` / `_SHARE` | `yes` | Turn off network consoles, the Network Connections page, the System page, the SSH file browser or the file share |
 | `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
+| `WEBCONSOLE_SELF_SSH_PORT` | `22` | SSH port of the box itself, for **This box** |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
 | `WEBCONSOLE_FTP_PORT` / `WEBCONSOLE_FTP_PASV_PORTS` | `21` / `50100-50119` | TCP port of the file share's FTP server, and its passive data ports |
@@ -295,6 +296,20 @@ other's. Connections an admin saved are marked **admin**: console users can stil
 them (and use Power), but only admins can edit or delete them. Connections saved
 before 0.4.20 count as an admin's.
 
+A saved password belongs to whoever typed it. It's used only when they open the
+connection; everyone else is asked for a password in the terminal (or by Power). Tick
+**Share saved password with everyone** for a shared device account. Only the person who
+saved a password can share it or take it back without typing a new one; anyone who
+types a new one owns it from then on. Passwords saved before 0.7.11 stay shared until
+someone types a new one.
+
+**This box** at the top of the list opens an SSH shell on the box itself
+(`127.0.0.1`) as the logged-in user, who types their own password; nothing is saved.
+It shows when users log in with their box accounts and an SSH server listens on port
+22 (`WEBCONSOLE_SELF_SSH_PORT` for another port). Use it instead of saving a password
+for your own account on the box, which would otherwise let others log in as you if
+you shared it.
+
 * **IPMI SOL** runs `ipmitool sol activate` from the box. **Power** offers status, on,
   soft off, hard off, cycle and reset, plus **Clear stuck SOL session**. The BMC
   password is optional; if saved, it's kept on the box (mode 600) and never sent back
@@ -309,7 +324,7 @@ before 0.4.20 count as an admin's.
   it's needed (ed25519, plus RSA for old switches that only know `ssh-rsa`). **Show
   this box's SSH key** in the form shows the public keys with **Copy** buttons; add one
   to the device's `authorized_keys`. Everyone who can use the box can log in with it,
-  just like a saved password.
+  just like a shared saved password, so don't add it to your own account on the box.
 * **Jump host**: reach a device through another saved SSH connection, like `ssh -J`.
   Each hop uses its own settings (host key, old algorithms, box key) and saved password,
   so both logins can be automatic. The list shows "via …" on such connections.
@@ -713,8 +728,10 @@ any console server.
   can reach. The same goes for device web pages through the box, the Tools page and
   quick connect.
 * Saved passwords (BMC, SSH, telnet) and the box's SSH private keys
-  (`/var/lib/webconsole/ssh-keys`) are readable only by the service. Anyone who can log
-  in can use them to open those connections, but can't read them.
+  (`/var/lib/webconsole/ssh-keys`) are readable only by the service. A saved password
+  is used only for the person who saved it unless they share it; shared passwords and
+  the box's keys can be used by anyone who can log in to open those connections, but
+  can't be read.
 * Device web pages run on their own ports (8101-8108), so a device's pages can't read
   webconsole's pages or its login cookie (which is HttpOnly and never sent to devices).
   Every request on those ports needs a webconsole login. The box doesn't check device

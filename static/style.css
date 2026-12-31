@@ -101,6 +101,8 @@ nav.who a[aria-current="page"] { color: var(--text); font-weight: 600; text-deco
 .target-form .form-row { margin-bottom: 10px; }
 .target-form .form-opts { align-items: flex-end; }
 .target-form .form-opts .tb-check { flex-direction: row; color: var(--text); }
+.target-form #pw-share { flex-direction: row; align-self: flex-end; padding-bottom: 8px; color: var(--text); }
+.target-form #pw-share[hidden] { display: none; }
 .target-form .hint { margin: 4px 0 10px; }
 .form-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .badge.kind-ipmi { border-color: #a07cd6; color: #c3a6ef; }

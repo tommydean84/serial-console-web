@@ -81,6 +81,7 @@
         <label>Port <input name="port" type="number" min="1" max="65535" placeholder="623" style="width:6em"></label>
         <label>User <input name="user" placeholder="ADMIN" size="12" autocomplete="off"></label>
         <label>Password <input name="password" type="password" size="12" autocomplete="new-password" placeholder="ask each time"></label>
+        <label class="tb-check" id="pw-share" hidden title="Unticked, the saved password is used only when you open this connection; everyone else is asked for a password. Tick it for a shared device account."><input type="checkbox" name="password_shared"> Share saved password with everyone<span id="pw-share-note" class="muted"></span></label>
       </div>
       <div class="form-row form-opts">
         <label data-kind="ipmi">Interface
@@ -102,9 +103,9 @@
       <div class="form-row">
         <label class="notes-field">Notes <textarea name="notes" rows="1" maxlength="500" placeholder="optional: password hint, what to type after login, cabling"></textarea></label>
       </div>
-      <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work. Leave it empty to type it in the terminal each time.</p>
-      <p class="hint" data-kind="ssh">Leave the password empty to type it in the terminal. A saved password is kept on this box like a BMC password and typed for you at the login prompt, once per session. Connections are made from this box. <a href="#" id="show-sshkey">Show this box's SSH key</a></p>
-      <p class="hint" data-kind="telnet">A saved password (and the user name, if you fill it in) is typed for you at the login prompt, once per session. Leave it empty to type it yourself.</p>
+      <p class="hint" data-kind="ipmi">A saved password is kept on this box (readable only by the service) so power buttons work without asking. It's used only for you unless you share it. Leave it empty to type it in the terminal each time.</p>
+      <p class="hint" data-kind="ssh">Leave the password empty to type it in the terminal. A saved password is kept on this box like a BMC password and typed for you at the login prompt, once per session, only when you open it unless you share it. Connections are made from this box. <a href="#" id="show-sshkey">Show this box's SSH key</a></p>
+      <p class="hint" data-kind="telnet">A saved password (and the user name, if you fill it in) is typed for you at the login prompt, once per session, only when you open it unless you share it. Leave it empty to type it yourself.</p>
       <div id="sshkey-box" class="sshkey-box" hidden></div>
       <div class="form-actions">
         <button type="submit" data-act="connect">Connect</button>

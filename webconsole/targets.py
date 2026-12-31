@@ -47,9 +47,10 @@ def _clean_user(u, required=False):
     return u
 
 
-def normalize(data, existing=None):
+def normalize(data, existing=None, actor=None):
     """Validate a target dict from the browser. Keeps the stored password
-    when the browser sends none (it never receives stored passwords)."""
+    when the browser sends none (it never receives stored passwords).
+    actor is the user saving it: a newly typed password belongs to them."""
     t = {}
     kind = str(data.get("kind", "")).lower()
     if kind not in KINDS:
@@ -74,14 +75,26 @@ def normalize(data, existing=None):
             raise TargetError("cipher suite must be 0-17")
         t["cipher"] = c
     # A saved password: IPMI hands it to ipmitool; SSH and telnet type it at
-    # the login prompt. Never sent back to the browser.
+    # the login prompt. Never sent back to the browser. It belongs to whoever
+    # typed it and is used only for them, unless they share it.
     pw = data.get("password")
     if pw:
         if len(str(pw)) > 128 or any(ord(ch) < 32 for ch in str(pw)):
             raise TargetError("invalid password")
         t["password"] = str(pw)
+        t["password_owner"] = actor or ""
+        t["password_shared"] = bool(data.get("password_shared"))
     elif existing and existing.get("password") and not data.get("clear_password") and existing.get("kind") == kind:
         t["password"] = existing["password"]
+        if "password_owner" in existing:
+            t["password_owner"] = existing["password_owner"]
+            shared = bool(existing.get("password_shared"))
+            # only the person who saved it can share it or take it back
+            if "password_shared" in data and existing["password_owner"] == (actor or ""):
+                shared = bool(data.get("password_shared"))
+            t["password_shared"] = shared
+        else:
+            t["password_shared"] = True  # saved before owners were recorded
     if kind == "ssh":
         t["ignore_hostkey"] = bool(data.get("ignore_hostkey"))
         t["legacy"] = bool(data.get("legacy"))
@@ -101,9 +114,32 @@ def may_change(t, is_admin):
     return bool(is_admin) or not t.get("owner_admin", "owner" not in t)
 
 
-def public(t):
+def password_usable(t, user):
+    """May this person's sessions use the saved password? Shared ones (and
+    those saved before owners were recorded) yes; personal ones only for
+    the person who saved them."""
+    if not t.get("password"):
+        return False
+    if t.get("password_shared", "password_owner" not in t):
+        return True
+    return t.get("password_owner", "") == (user or "")
+
+
+def for_user(t, user):
+    """The target as this person may use it: without a password that isn't
+    theirs, so it's neither typed at the login prompt nor given to ipmitool."""
+    if t is None or not t.get("password") or password_usable(t, user):
+        return t
+    return {k: v for k, v in t.items() if k != "password"}
+
+
+def public(t, user=None):
     out = {k: v for k, v in t.items() if k != "password"}
     out["has_password"] = bool(t.get("password"))
+    if t.get("password"):
+        out["password_shared"] = bool(t.get("password_shared", "password_owner" not in t))
+        out["password_mine"] = bool(t.get("password_owner")) and t.get("password_owner") == (user or "")
+        out["password_usable"] = password_usable(t, user)
     return out
 
 
@@ -141,7 +177,7 @@ class TargetStore(object):
 
     def upsert(self, data, tid=None, owner=None, owner_admin=False):
         existing = self.saved.get(tid) if tid else None
-        t = normalize(data, existing)
+        t = normalize(data, existing, actor=owner)
         self._check_jump(t, tid)
         tid = tid if existing else secrets.token_hex(4)
         t["id"] = tid
@@ -172,12 +208,12 @@ class TargetStore(object):
             return True
         return False
 
-    def add_temp(self, data):
+    def add_temp(self, data, owner=None):
         now = time.time()
         for k, (_, created) in list(self.temp.items()):
             if now - created > 12 * 3600:
                 del self.temp[k]
-        t = normalize(data)
+        t = normalize(dict(data, password_shared=False), actor=owner)
         self._check_jump(t)
         t["id"] = "tmp-" + secrets.token_hex(4)
         t["temporary"] = True

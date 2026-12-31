@@ -32,7 +32,7 @@ from .serialport import (
 )
 from .targets import (
     POWER_ACTIONS, TargetError, TargetStore, ensure_keys, ipmi_command, login_creds, make_channel,
-    may_change, public, session_key,
+    for_user, may_change, normalize, public, session_key,
 )
 
 log = logging.getLogger("webconsole")
@@ -75,6 +75,8 @@ class Config(object):
         self.default_baud = int(os.environ.get("WEBCONSOLE_DEFAULT_BAUD", "9600"))
         self.state_dir = default_state_dir()
         self.enable_targets = env_bool("WEBCONSOLE_ENABLE_TARGETS", True)
+        # "This box": SSH to the box itself as the logged-in user
+        self.self_ssh_port = int(os.environ.get("WEBCONSOLE_SELF_SSH_PORT", "22"))
         self.enable_net = env_bool("WEBCONSOLE_ENABLE_NET", True)
         self.net_ifaces = os.environ.get("WEBCONSOLE_NET_IFACES", "").split() or None
         self.auth_mode = os.environ.get("WEBCONSOLE_AUTH", "pam").strip().lower()
@@ -773,13 +775,38 @@ async def api_targets(request):
     out = []
     saved = sorted(hub.targets.saved.values(), key=lambda x: (x.get("name") or "").lower())
     reach = await _reach(hub, [t["host"] for t in saved])
+    user, _ = client_identity(request, hub.cfg)
     for t in saved:
-        p = public(t)
+        p = public(t, user)
         p["can_edit"] = may_change(t, (auth.session_of(request) or {}).get("admin"))
         p["sessions"] = [s.status() for s in hub.sessions_for_target(t["id"])]
         p["reach"] = reach.get(t["host"])
         out.append(p)
-    return web.json_response({"targets": out})
+    return web.json_response({"targets": out, "self": await _self_ssh(request)})
+
+
+async def _self_ssh(request):
+    """The "This box" console: SSH to 127.0.0.1 as the logged-in user, who
+    types their own password. Offered when users log in with their Linux
+    accounts and something listens on the SSH port."""
+    cfg = request.app["hub"].cfg
+    user, _ = client_identity(request, cfg)
+    if cfg.auth_mode != "pam" or not user:
+        return None
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", cfg.self_ssh_port), 1)
+        w.close()
+    except (OSError, asyncio.TimeoutError):
+        return None
+    return {"user": user, "port": cfg.self_ssh_port}
+
+
+def self_target(cfg, user):
+    t = normalize({"kind": "ssh", "host": "127.0.0.1", "port": cfg.self_ssh_port, "user": user,
+                   "name": "This box", "ignore_hostkey": True})
+    t["id"] = "self"
+    t["temporary"] = True
+    return t
 
 
 _reach_cache = {"at": 0, "hosts": None, "data": {}, "lock": None}
@@ -821,7 +848,7 @@ async def api_target_save(request):
     except OSError as e:
         return _json_error("cannot save targets: %s" % e, 500)
     log.info("%s@%s saved target %s (%s %s)", user, ip, t["name"], t["kind"], t["host"])
-    return web.json_response({"target": public(t)})
+    return web.json_response({"target": public(t, user)})
 
 
 async def api_target_delete(request):
@@ -847,17 +874,17 @@ async def api_connect(request):
         user, _ = client_identity(request, hub.cfg)
         is_admin = bool((auth.session_of(request) or {}).get("admin"))
         t = hub.targets.upsert(data, owner=user, owner_admin=is_admin) if data.get("save") \
-            else hub.targets.add_temp(data)
+            else hub.targets.add_temp(data, owner=user)
     except TargetError as e:
         return _json_error(str(e))
     except OSError as e:
         return _json_error("cannot save targets: %s" % e, 500)
-    return web.json_response({"target": public(t)})
+    return web.json_response({"target": public(t, user)})
 
 
 async def api_target_ipmi(request):
     hub = request.app["hub"]
-    t = hub.targets.get(request.match_info["tid"])
+    t = for_user(hub.targets.get(request.match_info["tid"]), client_identity(request, hub.cfg)[0])
     if not t or t["kind"] != "ipmi":
         return _json_error("no such IPMI target", 404)
     data = await _body(request)
@@ -1590,14 +1617,22 @@ async def ws_handler(request):
     if q.get("target"):
         if not cfg.enable_targets:
             return await fail("Network targets are disabled on this server.")
-        t = hub.targets.get(q["target"])
+        if q["target"] == "self":
+            if cfg.auth_mode != "pam" or not user:
+                return await fail("This box's own console needs users to log in with their accounts.")
+            try:
+                t = self_target(cfg, user)
+            except TargetError as e:
+                return await fail(str(e))
+        else:
+            t = for_user(hub.targets.get(q["target"]), user)
         if not t:
             return await fail("That saved connection no longer exists.")
         key = session_key(t) or "conn:" + secrets.token_hex(6)
         name = t.get("name") or t["host"]
         jump = None
         if t.get("jump"):
-            jump = hub.targets.get(t["jump"])
+            jump = for_user(hub.targets.get(t["jump"]), user)
             if not jump or jump.get("kind") != "ssh":
                 return await fail("The jump host saved with %s no longer exists. Edit the connection and pick another." % name)
 

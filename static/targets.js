@@ -5,6 +5,7 @@
   var DEFAULT_PORT = { ipmi: 623, ssh: 22, telnet: 23 };
   var KIND_LABEL = { ipmi: "IPMI", ssh: "SSH", telnet: "Telnet" };
   var targets = [];
+  var selfSsh = null; // {user, port} when "This box" can be opened
   var results = {};   // target id -> {text, ok} from the last power/SOL action
 
   function WC() { return window.WC; }
@@ -73,14 +74,27 @@
   }
 
   // ------------------------------------------------------------- list
+  // "This box": SSH to the box itself as whoever is logged in, with their own password.
+  function selfRow() {
+    if (!selfSsh) return "";
+    return '<div class="port target" data-id="self">' +
+      '<div class="port-main">' +
+        '<div class="port-title"><span class="badge kind-ssh">SSH</span> This box <code>' +
+          esc(selfSsh.user + "@127.0.0.1" + (selfSsh.port !== 22 ? ":" + selfSsh.port : "")) + "</code></div>" +
+        '<div class="port-sub target-notes">A shell on this box as you. It asks for your own password; nothing is saved.</div>' +
+      "</div>" +
+      '<div class="port-actions"><button data-act="open">Connect</button></div>' +
+    "</div>";
+  }
+
   function render() {
     var box = $("targets");
     if (!targets.length) {
-      box.innerHTML = '<p class="muted">No saved connections yet. Use \u201cNew connection\u201d to add a BMC or SSH host.</p>';
+      box.innerHTML = selfRow() + '<p class="muted">No saved connections yet. Use \u201cNew connection\u201d to add a BMC or SSH host.</p>';
       return;
     }
     var meta = WC().meta;
-    box.innerHTML = targets.map(function (t) {
+    box.innerHTML = selfRow() + targets.map(function (t) {
       var addr = (t.user ? t.user + "@" : "") + t.host + (t.port !== DEFAULT_PORT[t.kind] ? ":" + t.port : "");
       var via = t.jump ? targets.filter(function (x) { return x.id === t.jump; })[0] : null;
       var sessions = t.sessions || [];
@@ -132,7 +146,9 @@
             '<span class="badge kind-' + t.kind + '">' + KIND_LABEL[t.kind] + "</span> " + esc(t.name) +
             " <code>" + esc(addr) + "</code>" +
             (t.jump ? ' <span class="muted via">via ' + esc(via ? via.name : "a deleted jump host") + "</span>" : "") +
-            (t.has_password && t.kind !== "ipmi" ? ' <span class="badge" title="The saved password is typed at the login prompt">auto-login</span>' : "") +
+            (t.password_usable && t.kind !== "ipmi" ? ' <span class="badge" title="' +
+              (t.password_shared ? "A shared saved password is typed at the login prompt for everyone" :
+                "Your saved password is typed at the login prompt, only for you") + '">auto-login</span>' : "") +
             (t.use_key ? ' <span class="badge" title="Logs in with this box\u2019s SSH key">key</span>' : "") +
             (t.can_edit === false ? ' <span class="badge" title="Added by an administrator. Only administrators can edit or delete it.">admin</span>' : "") +
             "</div>" +
@@ -148,6 +164,7 @@
   function refresh() {
     api("GET", "api/targets").then(function (d) {
       targets = d.targets || [];
+      selfSsh = d.self || null;
       var present = {};
       targets.forEach(function (t) { present["t:" + t.id] = true; });
       Object.keys(WC().selected).forEach(function (k) { if (k.indexOf("t:") === 0 && !present[k]) delete WC().selected[k]; });
@@ -181,6 +198,7 @@
     var b = ev.target.closest("button[data-act]");
     if (!b) return;
     var row = b.closest(".target");
+    if (row.getAttribute("data-id") === "self") { openTerminal("self", "control"); return; }
     var t = targets.filter(function (x) { return x.id === row.getAttribute("data-id"); })[0];
     if (!t) return;
     var act = b.getAttribute("data-act"), arg = b.getAttribute("data-arg");
@@ -276,9 +294,12 @@
       form.legacy.checked = !!t.legacy;
       if (form.use_key) form.use_key.checked = !!t.use_key;
       form.password.placeholder = t.has_password ? "(saved; leave empty to keep)" : "ask each time";
+      form.password_shared.checked = !!t.password_shared;
     } else {
       form.password.placeholder = "ask each time";
     }
+    editing = t;
+    syncShare();
     if (form.jump) fillJump(t);
     if ($("sshkey-box")) $("sshkey-box").hidden = true;
     syncKind();
@@ -289,6 +310,20 @@
     form.host.focus();
   }
 
+  // "Share it": a saved password is typed only for the person who saved it
+  // unless they share it. Only they can change that without typing a new one.
+  var editing = null;
+  function syncShare() {
+    var t = editing, typed = !!form.password.value;
+    var lab = $("pw-share");
+    lab.hidden = !typed && !(t && t.has_password);
+    var locked = !typed && t && t.has_password && !t.password_mine;
+    form.password_shared.disabled = !!locked;
+    if (locked) form.password_shared.checked = !!t.password_shared;
+    $("pw-share-note").textContent = locked ? (t.password_owner ? " (saved by " + t.password_owner + ")" : " (saved before owners were recorded)") : "";
+  }
+  form.password.addEventListener("input", syncShare);
+
   function formData() {
     var d = {};
     ["id", "kind", "host", "port", "user", "password", "name", "ipmi_iface", "cipher", "notes"].forEach(function (k) {
@@ -297,6 +332,7 @@
     d.ignore_hostkey = form.ignore_hostkey.checked;
     d.legacy = form.legacy.checked;
     d.use_key = !!(form.use_key && form.use_key.checked);
+    if (!form.password_shared.disabled) d.password_shared = form.password_shared.checked;
     d.jump = d.kind === "ssh" && form.jump ? form.jump.value : "";
     return d;
   }
