@@ -113,6 +113,7 @@ nav.who a[aria-current="page"] { color: var(--text); font-weight: 600; text-deco
 .power-menu .menu button { text-align: left; }
 .power-menu hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 2px 0; }
 #toolbar .power-menu .menu { top: 30px; }
+.power-menu .menu, #opts .menu { max-width: calc(100vw - 16px); box-sizing: border-box; }
 .port-actions { flex-wrap: wrap; justify-content: flex-end; }
 h1 a.home { color: var(--text); text-decoration: none; }
 a.btn { text-decoration: none; font-size: 13px; padding: 4px 10px; }

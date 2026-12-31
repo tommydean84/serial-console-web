@@ -158,4 +158,47 @@
     var a = ev.target.closest && ev.target.closest("[data-logout]");
     if (a) { ev.preventDefault(); window.WCLogout(); }
   });
+
+  // Keep popovers (Transfer, Options, Power, Web ...) on screen at any zoom:
+  // slide them sideways back inside the window, and let a tall one scroll
+  // instead of running off the bottom.
+  function fitPopover(d) {
+    var m = d.querySelector(":scope > .menu");
+    if (!m) return;
+    m.style.transform = ""; m.style.maxHeight = ""; m.style.overflowY = "";
+    var r = m.getBoundingClientRect(), pad = 8, w = document.documentElement.clientWidth, h = window.innerHeight;
+    var dx = 0;
+    if (r.width > w - 2 * pad) dx = pad - r.left;
+    else if (r.left < pad) dx = pad - r.left;
+    else if (r.right > w - pad) dx = w - pad - r.right;
+    if (dx) m.style.transform = "translateX(" + Math.round(dx) + "px)";
+    var room = h - r.top - pad;
+    if (r.height > room) { m.style.maxHeight = Math.max(120, room) + "px"; m.style.overflowY = "auto"; }
+  }
+  document.addEventListener("toggle", function (ev) {
+    var d = ev.target;
+    if (d && d.tagName === "DETAILS" && d.open) fitPopover(d);
+  }, true);
+  window.addEventListener("resize", function () {
+    Array.prototype.forEach.call(document.querySelectorAll("details[open]"), fitPopover);
+  });
+  // A click anywhere outside an open popover, or Esc, closes it. (Pointer
+  // down, captured, so a click into a terminal counts too.)
+  function openPopovers() {
+    return Array.prototype.filter.call(document.querySelectorAll("details[open]"), function (d) {
+      return !!d.querySelector(":scope > .menu");
+    });
+  }
+  document.addEventListener("pointerdown", function (ev) {
+    openPopovers().forEach(function (d) { if (!d.contains(ev.target)) d.open = false; });
+  }, true);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape") return;
+    var open = openPopovers(), f = document.activeElement;
+    // Esc typed into a terminal belongs to the device
+    if (!open.length || (f && f !== document.body && !open.some(function (d) { return d.contains(f); }))) return;
+    open.forEach(function (d) { d.open = false; });
+    var s = open[0].querySelector("summary");
+    if (s) s.focus();
+  }, true);
 })();
