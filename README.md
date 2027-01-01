@@ -524,8 +524,8 @@ Using, changing or turning off a connection on a port people come in through goe
 through the same warning and Keep/undo. A connection that a port people come in through
 is using can't be deleted; switch the port to another one first. A new connection set
 to connect automatically starts right away on a port that has nothing else running;
-with **Any port** that can be any free port, and a static IP starts even without a cable,
-so a new Ethernet connection for Any port starts with Connect automatically off. A DHCP
+with **Any port** that can be any free port, and a static IP starts even without a cable.
+The Add connection form starts with Default route and Connect automatically off. A DHCP
 client connection can only be used on a port with a cable plugged in.
 
 **Find BMCs** pings every address on the port's subnet for IPMI (UDP 623) and can fill in
