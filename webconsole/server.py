@@ -1386,6 +1386,11 @@ async def api_net_profile_action(request):
                 await netctl.check_overlap(dev, ",".join(fields["addresses"]))
             except netctl.NetError as e:
                 return _json_error(str(e))
+        if cur["mode"] == "dhcp-client" and cur["type"] != "wifi" and \
+                netctl._read("/sys/class/net/%s/carrier" % dev) != "1":
+            return _json_error("%s has no cable, and %s gets its address by DHCP, so NetworkManager can only start it "
+                               "once a cable is plugged in. Plug one in and press Use again. (A static-IP connection "
+                               "can start without a cable.)" % (dev, cur["name"]))
         cm = None
         old = await nmprofiles.active_uuid(dev)
         if old:

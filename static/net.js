@@ -12,6 +12,10 @@
   var nmcli = true;
   var editing = {};  // iface -> true while its settings form is open
   var profEdit = null; // uuid being edited in Saved connections, or "new"
+  // A new Ethernet connection for "Any port" starts with Connect automatically
+  // off: NetworkManager would start it on the first free port, and a static IP
+  // starts even with no cable. Ticking it by hand keeps it ticked.
+  var newAcTouched = false;
   var noUndo = false;  // "Moving the box": the next change that would cut this page off stays
   var wifiScan = { state: "", networks: [], error: "" }; // Find networks: "", "busy" or "done"
   var SEC_LABEL = { "none": "Open (no password)", "wpa-psk": "WPA/WPA2 Personal", "sae": "WPA3 Personal", "wpa-eap": "WPA/WPA2 Enterprise" };
@@ -55,7 +59,7 @@
   }
   // The full settings form: a port's active connection (admins) or a saved connection.
   function fieldsHtml(p, opts) {
-    p = p || { mode: "dhcp-client", addresses: "", gateway: "", dns: "", default_route: true, autoconnect: true, ipv6: "" };
+    p = p || { mode: "dhcp-client", addresses: "", gateway: "", dns: "", default_route: true, autoconnect: !opts.profile, ipv6: "" };
     var modes = opts.modes || MODE_ORDER;
     var h = "";
     if (opts.profile) {
@@ -380,6 +384,13 @@
           ev.target.value = "";
         }
         if (ev.target === f.mode && f.mode.value === "dhcp-server" && !f.addresses.value) f.addresses.value = "192.168.100.1/24";
+        if (f.classList.contains("profile-form") && !f.getAttribute("data-uuid") && f.autoconnect) {
+          if (ev.target === f.autoconnect) newAcTouched = true;
+          else if (!newAcTouched && (ev.target === f.iface || ev.target.name === "type")) {
+            var t = f.elements.namedItem("type");
+            f.autoconnect.checked = !(t && t.value === "ethernet" && !f.iface.value);
+          }
+        }
         syncFields(f);
       });
       markEdited(f);
@@ -483,7 +494,7 @@
     var act = b.getAttribute("data-pact"), uuid = b.getAttribute("data-uuid");
     var p = (data.profiles || []).filter(function (x) { return x.uuid === uuid; })[0];
     if (act === "new" || act === "cancel" || act === "edit") wifiScan = { state: "", networks: [], error: "" };
-    if (act === "new") { profEdit = "new"; render(); return; }
+    if (act === "new") { profEdit = "new"; newAcTouched = false; render(); return; }
     if (act === "cancel") { profEdit = null; render(); return; }
     if (act === "edit") { profEdit = uuid; render(); return; }
     if (!p) return;
