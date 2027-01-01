@@ -343,6 +343,10 @@
         return [el.name, el.type === "checkbox" ? el.checked : el.value];
       }).filter(function (x) { return x[0]; });
     });
+    // the port picked next to Use in Saved connections
+    Array.prototype.forEach.call(document.querySelectorAll("#ifaces select[data-use]"), function (s) {
+      out["use:" + s.getAttribute("data-use")] = s.value;
+    });
     return out;
   }
   function restoreForms(kept) {
@@ -354,6 +358,10 @@
         if (!el || el.type === "password" && !x[1]) return;
         if (el.type === "checkbox") el.checked = x[1]; else el.value = x[1];
       });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#ifaces select[data-use]"), function (s) {
+      var v = kept["use:" + s.getAttribute("data-use")];
+      if (v && s.querySelector('option[value="' + v.replace(/["\\]/g, "") + '"]')) s.value = v;
     });
   }
   function render() {
@@ -409,7 +417,8 @@
       nmcli = d.nmcli;
       // Redraw unless someone is typing in a form or has a menu open; open
       // forms keep what's in them (keepForms).
-      var typing = document.activeElement && document.activeElement.closest && document.activeElement.closest("form");
+      var ae = document.activeElement;
+      var typing = ae && ae.closest && (ae.closest("form") || ae.matches("select[data-use]"));
       if (!typing && !document.querySelector("#ifaces details[open]")) render();
     }).catch(function (e) {
       $("ifaces").innerHTML = '<section class="panel"><p class="error">' + esc(e.message) + "</p></section>";
