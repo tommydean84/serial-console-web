@@ -8,6 +8,7 @@ import errno
 import fcntl
 import glob
 import os
+import re
 import struct
 import termios
 import time
@@ -114,6 +115,37 @@ def _usb_info(devname):
     return {k: v for k, v in info.items() if v}
 
 
+def _placeholder(name):
+    """The 8250 driver makes ttyS0-ttyS31 on most PCs whether or not there is
+    a UART behind them; those report type 0 ("unknown") in sysfs."""
+    return bool(re.match(r"ttyS\d+$", name)) and _read("/sys/class/tty/%s/type" % name) == "0"
+
+
+def _box_uses(name):
+    """The box's own kernel console or a login prompt on this port."""
+    if name in (_read("/sys/class/tty/console/active") or "").split():
+        return True
+    return os.path.isdir("/sys/fs/cgroup/system.slice/system-serial\\x2dgetty.slice/serial-getty@%s.service" % name)
+
+
+def _devices(globs):
+    """Real device paths the globs allow, in order. A built-in ttyS with no
+    hardware behind it is always left out; a wildcard also leaves out ports
+    the box itself uses as its console. Name a port exactly to list it anyway."""
+    out = []
+    for pattern in globs:
+        wild = any(c in pattern for c in "*?[")
+        for dev in sorted(glob.glob(pattern)):
+            real = os.path.realpath(dev)
+            if real in out or not os.path.exists(real):
+                continue
+            name = os.path.basename(real)
+            if _placeholder(name) or (wild and _box_uses(name)):
+                continue
+            out.append(real)
+    return out
+
+
 def _links(directory):
     """Map real device path -> symlink name for /dev/serial/by-*."""
     out = {}
@@ -126,28 +158,24 @@ def list_ports(globs, aliases=None):
     aliases = aliases or {}
     by_id = _links("/dev/serial/by-id")
     by_path = _links("/dev/serial/by-path")
-    seen = set()
     ports = []
-    for pattern in globs:
-        for dev in sorted(glob.glob(pattern)):
-            real = os.path.realpath(dev)
-            if real in seen or not os.path.exists(real):
-                continue
-            seen.add(real)
-            name = os.path.basename(real)
-            entry = {
-                "id": name,
-                "device": real,
-                "by_id": by_id.get(real),
-                "by_path": by_path.get(real),
-            }
-            entry.update(_usb_info(name))
-            entry["alias"] = (
-                aliases.get(entry["by_id"] or "")
-                or aliases.get(entry["by_path"] or "")
-                or aliases.get(name)
-            )
-            ports.append(entry)
+    for real in _devices(globs):
+        name = os.path.basename(real)
+        entry = {
+            "id": name,
+            "device": real,
+            "by_id": by_id.get(real),
+            "by_path": by_path.get(real),
+        }
+        entry.update(_usb_info(name))
+        if "vid" not in entry and re.match(r"tty(S|AMA)\d+$", name):
+            entry["product"] = "Built-in serial port"
+        entry["alias"] = (
+            aliases.get(entry["by_id"] or "")
+            or aliases.get(entry["by_path"] or "")
+            or aliases.get(name)
+        )
+        ports.append(entry)
     return ports
 
 
@@ -166,10 +194,7 @@ def resolve_port(port_id, globs):
             "/dev/serial/by-id/" + port_id,
             "/dev/serial/by-path/" + port_id,
         ]
-    allowed = set()
-    for pattern in globs:
-        for dev in glob.glob(pattern):
-            allowed.add(os.path.realpath(dev))
+    allowed = _devices(globs)
     for c in candidates:
         if os.path.exists(c):
             real = os.path.realpath(c)

@@ -187,7 +187,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 
 | Setting | Default | |
 |---|---|---|
-| `WEBCONSOLE_PORT_GLOBS` | `/dev/ttyUSB* /dev/ttyACM*` | Devices that can be opened. Add `/dev/ttyS*` for built-in RS-232 |
+| `WEBCONSOLE_PORT_GLOBS` | `/dev/ttyUSB* /dev/ttyACM* /dev/ttyS*` | Devices that can be opened. `/dev/ttyS*` lists built-in RS-232 ports that really exist; the empty ttyS slots Linux makes are skipped, and so is a port the box uses as its own console or login prompt (`console=ttyS0`, `serial-getty@ttyS0`) unless you name it exactly, e.g. `/dev/ttyS0` |
 | `WEBCONSOLE_LOG_DIR` | `/var/log/webconsole` | Log every session on the box. Empty to disable |
 | `WEBCONSOLE_ALLOW_VIEW` / `_TAKEOVER` | `yes` | Others may watch / ask for control of an open port |
 | `WEBCONSOLE_DEFAULT_BAUD` | `9600` | |
@@ -705,8 +705,9 @@ SSH), then install as above. That user can log in as an admin.
   add a USB Ethernet adapter.
 * After **Shut down**, a Pi 5 restarts from its power button; older Pis need a replug.
 * The GPIO UART is 3.3 V, not RS-232: RS-232 gear needs a MAX3232 board in between. To
-  use it, enable the serial hardware in `raspi-config` (no login shell) and add
-  `/dev/serial0` to `WEBCONSOLE_PORT_GLOBS`.
+  use it, enable the serial hardware in `raspi-config` (no login shell). When it's
+  `ttyS0` it shows up on its own; if it doesn't, add `/dev/serial0` to
+  `WEBCONSOLE_PORT_GLOBS`.
 
 ## Security
 

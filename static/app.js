@@ -67,8 +67,7 @@
 
   function render(ports) {
     if (!ports.length) {
-      $("ports").innerHTML = '<p class="muted">No USB serial adapters found. Plug one in and press Refresh. ' +
-        "(Looking for: /dev/ttyUSB*, /dev/ttyACM*)</p>";
+      $("ports").innerHTML = '<p class="muted">No serial ports found. Plug in a USB serial adapter and press Refresh.</p>';
       return;
     }
     var rows = ports.map(function (p) {

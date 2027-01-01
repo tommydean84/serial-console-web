@@ -60,7 +60,7 @@ class Config(object):
         self.host = os.environ.get("WEBCONSOLE_HOST", "127.0.0.1")
         self.port = int(os.environ.get("WEBCONSOLE_PORT", "8080"))
         self.port_globs = os.environ.get(
-            "WEBCONSOLE_PORT_GLOBS", "/dev/ttyUSB* /dev/ttyACM*").split()
+            "WEBCONSOLE_PORT_GLOBS", "/dev/ttyUSB* /dev/ttyACM* /dev/ttyS*").split()
         self.aliases_file = os.environ.get("WEBCONSOLE_ALIASES", "/etc/webconsole/aliases.json")
         self.presets_file = os.environ.get("WEBCONSOLE_PRESETS", "/etc/webconsole/presets.json")
         self.log_dir = os.environ.get("WEBCONSOLE_LOG_DIR", "")

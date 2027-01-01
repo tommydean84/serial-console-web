@@ -259,6 +259,9 @@ if [ -f "$ETC/htpasswd" ]; then
     mv -f "$ETC/htpasswd" "$ETC/htpasswd.retired"   # basic auth is gone since 0.4.0
 fi
 sed -i "s/^WEBCONSOLE_PORT=.*/WEBCONSOLE_PORT=$BACKEND_PORT/" "$ETC/webconsole.env"
+# 0.7.12: built-in ports that really exist are listed too; only an unchanged
+# old default is updated.
+sed -i 's|^WEBCONSOLE_PORT_GLOBS="/dev/ttyUSB\* /dev/ttyACM\*"$|WEBCONSOLE_PORT_GLOBS="/dev/ttyUSB* /dev/ttyACM* /dev/ttyS*"|' "$ETC/webconsole.env"
 # Settings added in 0.4.0, appended to an existing env file.
 grep -q '^WEBCONSOLE_AUTH=' "$ETC/webconsole.env" || \
     sed -n '/^# ---- Logins/,$p' "$SRC/deploy/etc/webconsole.env" >> "$ETC/webconsole.env"
