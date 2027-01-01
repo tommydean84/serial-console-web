@@ -5,7 +5,6 @@
   var DEFAULT_PORT = { ipmi: 623, ssh: 22, telnet: 23 };
   var KIND_LABEL = { ipmi: "IPMI", ssh: "SSH", telnet: "Telnet" };
   var targets = [];
-  var selfSsh = null; // {user, port} when "This box" can be opened
   var results = {};   // target id -> {text, ok} from the last power/SOL action
 
   function WC() { return window.WC; }
@@ -74,27 +73,14 @@
   }
 
   // ------------------------------------------------------------- list
-  // "This box": SSH to the box itself as whoever is logged in, with their own password.
-  function selfRow() {
-    if (!selfSsh) return "";
-    return '<div class="port target" data-id="self">' +
-      '<div class="port-main">' +
-        '<div class="port-title"><span class="badge kind-ssh">SSH</span> This box <code>' +
-          esc(selfSsh.user + "@127.0.0.1" + (selfSsh.port !== 22 ? ":" + selfSsh.port : "")) + "</code></div>" +
-        '<div class="port-sub target-notes">A shell on this box as you. It asks for your own password; nothing is saved.</div>' +
-      "</div>" +
-      '<div class="port-actions"><button data-act="open">Connect</button></div>' +
-    "</div>";
-  }
-
   function render() {
     var box = $("targets");
     if (!targets.length) {
-      box.innerHTML = selfRow() + '<p class="muted">No saved connections yet. Use \u201cNew connection\u201d to add a BMC or SSH host.</p>';
+      box.innerHTML = '<p class="muted">No saved connections yet. Use \u201cNew connection\u201d to add a BMC or SSH host.</p>';
       return;
     }
     var meta = WC().meta;
-    box.innerHTML = selfRow() + targets.map(function (t) {
+    box.innerHTML = targets.map(function (t) {
       var addr = (t.user ? t.user + "@" : "") + t.host + (t.port !== DEFAULT_PORT[t.kind] ? ":" + t.port : "");
       var via = t.jump ? targets.filter(function (x) { return x.id === t.jump; })[0] : null;
       var sessions = t.sessions || [];
@@ -164,7 +150,6 @@
   function refresh() {
     api("GET", "api/targets").then(function (d) {
       targets = d.targets || [];
-      selfSsh = d.self || null;
       var present = {};
       targets.forEach(function (t) { present["t:" + t.id] = true; });
       Object.keys(WC().selected).forEach(function (k) { if (k.indexOf("t:") === 0 && !present[k]) delete WC().selected[k]; });
@@ -198,7 +183,6 @@
     var b = ev.target.closest("button[data-act]");
     if (!b) return;
     var row = b.closest(".target");
-    if (row.getAttribute("data-id") === "self") { openTerminal("self", "control"); return; }
     var t = targets.filter(function (x) { return x.id === row.getAttribute("data-id"); })[0];
     if (!t) return;
     var act = b.getAttribute("data-act"), arg = b.getAttribute("data-arg");

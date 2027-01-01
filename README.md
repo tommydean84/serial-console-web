@@ -196,7 +196,7 @@ Edit `/etc/webconsole/webconsole.env`, then `sudo systemctl restart webconsole`.
 | `WEBCONSOLE_SESSION_IDLE_HOURS` | `1` | Log out after this long with no visible page and no open terminal (an open page refreshes itself, so it keeps the login alive) |
 | `WEBCONSOLE_ENABLE_TARGETS` / `_NET` / `_SYSTEM` / `_SFTP` / `_SHARE` | `yes` | Turn off network consoles, the Network Connections page, the System page, the SSH file browser or the file share |
 | `WEBCONSOLE_ENABLE_SCAN` | `yes` | Turn off the network scanner |
-| `WEBCONSOLE_SELF_SSH_PORT` | `22` | SSH port of the box itself, for **This box** |
+| `WEBCONSOLE_SELF_SSH_PORT` | `22` | SSH port of the box itself, for the **This box** preset |
 | `WEBCONSOLE_SHARE_DIR` | `/var/lib/webconsole/share` | Where file share files are kept |
 | `WEBCONSOLE_TFTP_PORT` | `69` | UDP port for the file share's TFTP server |
 | `WEBCONSOLE_FTP_PORT` / `WEBCONSOLE_FTP_PASV_PORTS` | `21` / `50100-50119` | TCP port of the file share's FTP server, and its passive data ports |
@@ -303,12 +303,10 @@ saved a password can share it or take it back without typing a new one; anyone w
 types a new one owns it from then on. Passwords saved before 0.7.11 stay shared until
 someone types a new one.
 
-**This box** at the top of the list opens an SSH shell on the box itself
-(`127.0.0.1`) as the logged-in user, who types their own password; nothing is saved.
-It shows when users log in with their box accounts and an SSH server listens on port
-22 (`WEBCONSOLE_SELF_SSH_PORT` for another port). Use it instead of saving a password
-for your own account on the box, which would otherwise let others log in as you if
-you shared it.
+The **This box** preset in New connection fills in SSH to the box itself
+(`127.0.0.1`) with the logged-in user's name (`WEBCONSOLE_SELF_SSH_PORT` if sshd isn't
+on port 22). Press Connect and type your own password, or save it; a password saved
+with it is only for you unless you share it, which would let others log in as you.
 
 * **IPMI SOL** runs `ipmitool sol activate` from the box. **Power** offers status, on,
   soft off, hard off, cycle and reset, plus **Clear stuck SOL session**. The BMC

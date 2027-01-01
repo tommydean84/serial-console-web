@@ -32,7 +32,7 @@ from .serialport import (
 )
 from .targets import (
     POWER_ACTIONS, TargetError, TargetStore, ensure_keys, ipmi_command, login_creds, make_channel,
-    for_user, may_change, normalize, public, session_key,
+    for_user, may_change, public, session_key,
 )
 
 log = logging.getLogger("webconsole")
@@ -75,7 +75,7 @@ class Config(object):
         self.default_baud = int(os.environ.get("WEBCONSOLE_DEFAULT_BAUD", "9600"))
         self.state_dir = default_state_dir()
         self.enable_targets = env_bool("WEBCONSOLE_ENABLE_TARGETS", True)
-        # "This box": SSH to the box itself as the logged-in user
+        # the "This box" preset: SSH to the box itself as the logged-in user
         self.self_ssh_port = int(os.environ.get("WEBCONSOLE_SELF_SSH_PORT", "22"))
         self.enable_net = env_bool("WEBCONSOLE_ENABLE_NET", True)
         self.net_ifaces = os.environ.get("WEBCONSOLE_NET_IFACES", "").split() or None
@@ -765,7 +765,14 @@ def load_presets(cfg):
 
 
 async def api_presets(request):
-    return web.json_response({"presets": load_presets(request.app["hub"].cfg)})
+    cfg = request.app["hub"].cfg
+    # "This box": SSH to the box itself, as whoever is logged in
+    user, _ = client_identity(request, cfg)
+    mine = {"group": "This box", "name": "This box", "kind": "ssh", "host": "127.0.0.1",
+            "port": cfg.self_ssh_port, "user": user if cfg.auth_mode == "pam" and user else "",
+            "ignore_hostkey": True,
+            "notes": "A shell on this box. Log in with your own password; don't save it unless the connection is only for you."}
+    return web.json_response({"presets": [mine] + load_presets(cfg)})
 
 
 async def api_targets(request):
@@ -782,31 +789,7 @@ async def api_targets(request):
         p["sessions"] = [s.status() for s in hub.sessions_for_target(t["id"])]
         p["reach"] = reach.get(t["host"])
         out.append(p)
-    return web.json_response({"targets": out, "self": await _self_ssh(request)})
-
-
-async def _self_ssh(request):
-    """The "This box" console: SSH to 127.0.0.1 as the logged-in user, who
-    types their own password. Offered when users log in with their Linux
-    accounts and something listens on the SSH port."""
-    cfg = request.app["hub"].cfg
-    user, _ = client_identity(request, cfg)
-    if cfg.auth_mode != "pam" or not user:
-        return None
-    try:
-        _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", cfg.self_ssh_port), 1)
-        w.close()
-    except (OSError, asyncio.TimeoutError):
-        return None
-    return {"user": user, "port": cfg.self_ssh_port}
-
-
-def self_target(cfg, user):
-    t = normalize({"kind": "ssh", "host": "127.0.0.1", "port": cfg.self_ssh_port, "user": user,
-                   "name": "This box", "ignore_hostkey": True})
-    t["id"] = "self"
-    t["temporary"] = True
-    return t
+    return web.json_response({"targets": out})
 
 
 _reach_cache = {"at": 0, "hosts": None, "data": {}, "lock": None}
@@ -1617,15 +1600,7 @@ async def ws_handler(request):
     if q.get("target"):
         if not cfg.enable_targets:
             return await fail("Network targets are disabled on this server.")
-        if q["target"] == "self":
-            if cfg.auth_mode != "pam" or not user:
-                return await fail("This box's own console needs users to log in with their accounts.")
-            try:
-                t = self_target(cfg, user)
-            except TargetError as e:
-                return await fail(str(e))
-        else:
-            t = for_user(hub.targets.get(q["target"]), user)
+        t = for_user(hub.targets.get(q["target"]), user)
         if not t:
             return await fail("That saved connection no longer exists.")
         key = session_key(t) or "conn:" + secrets.token_hex(6)
