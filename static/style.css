@@ -108,6 +108,7 @@ nav.who a[aria-current="page"] { color: var(--text); font-weight: 600; text-deco
 .badge.kind-ipmi { border-color: #a07cd6; color: #c3a6ef; }
 .badge.kind-ssh { border-color: var(--accent); color: #8fbbe8; }
 .badge.kind-telnet { border-color: #6b7a8f; color: #aab6c6; }
+.badge.profile-name { border-color: #c76aa8; color: #eaa6d4; font-weight: 600; }
 .power-menu { position: relative; display: inline-block; }
 .power-menu summary { list-style: none; }
 .power-menu summary::-webkit-details-marker { display: none; }

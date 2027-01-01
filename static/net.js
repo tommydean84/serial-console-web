@@ -176,7 +176,7 @@
     if (pn) h += '<p class="' + (pn.ok ? "hint" : "error") + '">' + esc(pn.text) + "</p>";
     if (profEdit === "new") h += profileForm(null);
     h += ps.length ? '<table class="hosts"><thead><tr><th>Name</th><th>Port</th><th>Settings</th><th>Status</th><th></th></tr></thead><tbody>' + ps.map(function (p) {
-      var row = "<tr><td>" + esc(p.name) + "</td><td>" + (p.iface ? "<code>" + esc(p.iface) + "</code>" : p.mac ? '<span class="muted" title="Tied to this adapter">' + esc(p.mac) + "</span>" : '<span class="muted">any</span>') +
+      var row = "<tr><td>" + profBadge(p.name) + "</td><td>" + (p.iface ? "<code>" + esc(p.iface) + "</code>" : p.mac ? '<span class="muted" title="Tied to this adapter">' + esc(p.mac) + "</span>" : '<span class="muted">any</span>') +
         "</td><td>" + esc(profSummary(p)) + (p.autoconnect ? "" : ' <span class="muted">(manual)</span>') + "</td><td>" +
         (p.active ? '<span class="badge free">active on ' + esc(p.device) + "</span>" : '<span class="muted">not active</span>') +
         '</td><td class="row-actions">' +
@@ -239,6 +239,8 @@
     })();
   }
 
+  function profBadge(name) { return '<span class="badge profile-name" title="Saved connection (NetworkManager profile)">' + esc(name) + "</span>"; }
+
   function card(i) {
     var users = i.in_use || [];
     var editable = nmcli && !i.uplink && !users.length && i.nm_managed !== false;
@@ -255,10 +257,10 @@
     var prot = data.protected && data.protected[i.name];
     var guardedPort = !!(i.uplink || users.length || prot);
     var adminEdit = data.admin && nmcli && i.nm_managed !== false;
-    if (prof) h += '<div class="port-sub">Connection: <b>' + esc(prof.name) + "</b> \u00b7 " + esc(profSummary(prof)) + "</div>";
-    else if (i.saved && i.saved.autoconnect) h += '<div class="port-sub">Saved for this port: <b>' + esc(i.saved.name) + "</b> \u00b7 " + esc(profSummary(i.saved)) +
+    if (prof) h += '<div class="port-sub">Connection: ' + profBadge(prof.name) + " " + esc(profSummary(prof)) + "</div>";
+    else if (i.saved && i.saved.autoconnect) h += '<div class="port-sub">Saved for this port: ' + profBadge(i.saved.name) + " " + esc(profSummary(i.saved)) +
       ' <span class="muted">(' + (i.wireless ? "joins when the network is in range" : i.carrier ? "not active" : "starts when a cable is plugged in") + ")</span></div>";
-    else if (i.saved) h += '<div class="port-sub muted">Off. <b>' + esc(i.saved.name) + "</b> keeps its settings (" + esc(profSummary(i.saved)) + ") for when you pick a mode.</div>";
+    else if (i.saved) h += '<div class="port-sub muted">Off. ' + profBadge(i.saved.name) + " keeps its settings (" + esc(profSummary(i.saved)) + ") for when you pick a mode.</div>";
     // Only the ports people reach the box through hide their settings behind Edit.
     if (adminEdit && guardedPort && !editing[i.name]) {
       h += '<div class="form-row" style="margin-top:10px"><button type="button" class="secondary" data-act="edit"' + (busy[i.name] ? " disabled" : "") + ">Edit</button>" +
@@ -364,7 +366,11 @@
     var moving = data.admin && nmcli ? '<section class="panel">' + mdns + '<label class="tb-check" title="For when you are about to take the box to another network">' +
       '<input type="checkbox" id="no-undo"' + (noUndo ? " checked" : "") + "> <b>Moving the box:</b> apply the next change for good, even if it cuts this page off (no 3-minute undo)</label></section>" : "";
     var kept = keepForms();
-    $("ifaces").innerHTML = pre + moving + data.interfaces.map(card).join("") + profilesPanel();
+    // Saved connections sit just above the uplink port (at the end when there's none).
+    var cards = data.interfaces.map(card);
+    var up = data.interfaces.findIndex(function (i) { return i.uplink; });
+    cards.splice(up < 0 ? cards.length : up, 0, profilesPanel());
+    $("ifaces").innerHTML = pre + moving + cards.join("");
     restoreForms(kept);
     Array.prototype.forEach.call(document.querySelectorAll(".port-form, .profile-form"), function (f) {
       f.addEventListener("change", function (ev) {
