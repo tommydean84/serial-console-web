@@ -71,7 +71,11 @@ async def _ip_json(*args):
 
 
 async def uplinks():
-    return {r.get("dev") for r in await _ip_json("route", "show", "default") if r.get("dev")}
+    """Ports with a default route. A route on a port with no cable ("linkdown",
+    e.g. a static IP with a gateway waiting for a cable) carries nothing, so
+    that port isn't how anyone reaches the box."""
+    return {r.get("dev") for r in await _ip_json("route", "show", "default")
+            if r.get("dev") and "linkdown" not in (r.get("flags") or [])}
 
 
 async def route_dev(ip):
