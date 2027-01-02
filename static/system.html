@@ -30,12 +30,18 @@
         <h3>webconsole</h3>
         <button data-action="app-check" class="secondary">Check for new version</button>
         <button data-action="app-update">Update webconsole</button>
+        <label class="tb-check" title="An administrator's page load checks the git repository at most once a day"><input type="checkbox" id="auto-check"> Check for new versions automatically (daily)</label>
         <p class="hint" id="app-state"></p>
       </div>
       <div class="sys-group">
         <h3>Power</h3>
         <button data-action="reboot" class="danger">Reboot</button>
         <button data-action="poweroff" class="danger">Shut down</button>
+        <div class="form-row buttons-row">
+          <label>Power button <select id="logind-power" data-key="power"></select></label>
+          <label id="logind-reboot-field" hidden>Reboot key <select id="logind-reboot" data-key="reboot"></select></label>
+        </div>
+        <p class="hint" id="logind-hint">What the box does when its power button is pressed (logind). Holding the button for several seconds still forces it off. The reset button on most PCs resets the hardware directly and can't be changed here.</p>
       </div>
     </div>
     <p class="hint">Open consoles are closed when the box goes down.</p>
@@ -58,6 +64,20 @@
       </div>
       <p class="hint">New users get a web-only account (no shell, no home folder). Adding an existing Linux account just puts it in the group; it keeps its own password unless you set one. Delete removes accounts created here, and only takes other accounts out of the group. Administrators (wheel/sudo) are managed on the box itself.</p>
       <p id="user-msg"></p>
+    </form>
+  </section>
+  <section class="panel" id="reset-panel">
+    <div class="panel-head"><h2>System Default</h2><span class="muted">return webconsole to a fresh install</span></div>
+    <form id="reset-form" class="target-form" autocomplete="off">
+      <p class="hint" style="margin-top:0">Deletes saved console connections, snippets, auto-replies, scans and saved scans, the file share's files, this box's SSH keys, network connection profiles (Ethernet and Wi-Fi), console users (accounts made here are deleted; other accounts leave the group) and the logs, then reboots. NetworkManager makes its automatic &ldquo;Wired connection&rdquo; profiles again at boot. Administrator accounts, the HTTPS certificate and webconsole itself stay.</p>
+      <label class="tb-check"><input type="checkbox" name="uplink"> Also delete the uplink&rsquo;s connection profile (the one you reach the box through now)</label>
+      <p class="hint" style="margin:2px 0 8px 24px">On Ethernet with DHCP the box usually comes back on its own &ldquo;Wired connection&rdquo;; a static address or Wi-Fi is gone, so you may need a local keyboard and screen.</p>
+      <label class="tb-check"><input type="checkbox" name="env"> Also reset settings: <code>/etc/webconsole/webconsole.env</code>, port labels, this site&rsquo;s presets and the power button</label>
+      <div class="form-row" style="align-items:flex-end;margin-top:10px">
+        <label>Your password <input name="admin_password" type="password" size="16" autocomplete="current-password" placeholder="to confirm"></label>
+        <button type="submit" class="danger">Reset to System Default</button>
+      </div>
+      <p id="reset-msg"></p>
     </form>
   </section>
   <section class="panel">

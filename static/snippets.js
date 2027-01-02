@@ -57,9 +57,10 @@
   }
 
   // Put a "Snippets" drop-down into holder. send(lines, name) types them.
-  function attach(holder, send, onClose) {
+  // inline: open the list in place (inside another menu) instead of as a popover
+  function attach(holder, send, onClose, inline) {
     var d = document.createElement("details");
-    d.className = "power-menu snip-menu";
+    d.className = inline ? "snip-inline" : "power-menu snip-menu";
     d.innerHTML = '<summary class="btn secondary" title="Send a saved command or block of commands">Snippets</summary><div class="menu snip-list"></div>';
     holder.appendChild(d);
     var list = d.querySelector(".snip-list");

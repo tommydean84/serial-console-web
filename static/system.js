@@ -38,6 +38,9 @@
     else if (app.behind > 0) t += ". " + app.behind + " new change(s) available" + (app.available ? ", version " + app.available : "") + ".";
     else t += ". Not checked yet.";
     $("app-state").textContent = t;
+    var st = d.settings || {};
+    if (document.activeElement !== $("auto-check")) $("auto-check").checked = st.auto_check !== false;
+    renderLogind(d.logind || {});
     Array.prototype.forEach.call(document.querySelectorAll("button[data-action]"), function (b) {
       b.disabled = d.running.length > 0 || !!goingDown;
     });
@@ -49,6 +52,69 @@
       lastLog = d.log;
     }
   }
+
+  // ------------------------------------------------------------- power button
+  var LOGIND_LABEL = { poweroff: "Shut down", reboot: "Reboot", suspend: "Suspend", ignore: "Do nothing" };
+  var logindBusy = false;
+  function renderLogind(l) {
+    ["power", "reboot"].forEach(function (k) {
+      var sel = $("logind-" + k), cur = l[k];
+      if (k === "reboot") $("logind-reboot-field").hidden = cur == null;
+      if (cur == null || logindBusy || document.activeElement === sel) return;
+      var vals = Object.keys(LOGIND_LABEL);
+      if (vals.indexOf(cur) < 0) vals.push(cur);
+      var html = vals.map(function (v) {
+        return '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + (LOGIND_LABEL[v] || v) + "</option>";
+      }).join("");
+      if (sel.innerHTML !== html) sel.innerHTML = html;
+    });
+    // no logind here (or too old): leave the button settings out
+    document.querySelector(".buttons-row").hidden = $("logind-hint").hidden = l.power == null;
+  }
+  ["logind-power", "logind-reboot"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      var sel = this;
+      logindBusy = true;
+      setMsg("Setting the " + sel.getAttribute("data-key") + " button…");
+      fetch("api/system/logind", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: sel.getAttribute("data-key"), value: sel.value }) })
+        .then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.ok) throw new Error(d.error || d.message || "HTTP " + r.status); return d; }); })
+        .then(function () { setMsg("The " + sel.getAttribute("data-key") + " button now does: " + LOGIND_LABEL[sel.value] + "."); })
+        .catch(function (e) { setMsg(e.message, true); })
+        .then(function () { setTimeout(function () { logindBusy = false; poll(); }, 1500); });
+    });
+  });
+  $("auto-check").addEventListener("change", function () {
+    var on = this.checked;
+    fetch("api/system/settings", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_check: on }) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "HTTP " + r.status); return d; }); })
+      .then(function () { setMsg(on ? "webconsole checks for new versions once a day again." : "Automatic checks are off; use Check for new version."); })
+      .catch(function (e) { setMsg(e.message, true); });
+  });
+
+  // ------------------------------------------------------------- System Default
+  function resetMsg(t, err) { $("reset-msg").textContent = t || ""; $("reset-msg").className = err ? "error" : "hint"; }
+  $("reset-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target, body = { uplink: f.uplink.checked, env: f.env.checked, admin_password: f.admin_password.value };
+    if (!body.admin_password && authMode === "pam") { resetMsg("Enter your own password to confirm.", true); f.admin_password.focus(); return; }
+    var what = "Reset webconsole to System Default and reboot?\n\nThis deletes saved console connections, snippets, auto-replies, scans, " +
+      "the file share's files, network connection profiles" + (body.uplink ? " (including the uplink's)" : " (except the uplink's)") +
+      ", console users and the logs" + (body.env ? ", and resets the settings" : "") + ". It can't be undone.";
+    if (!confirm(what)) return;
+    resetMsg("Working\u2026");
+    fetch("api/system/factory-reset", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.ok) throw new Error(d.error || d.message || "HTTP " + r.status); return d; }); })
+      .then(function () {
+        f.admin_password.value = "";
+        resetMsg("Resetting. The box reboots in a few seconds; log in again afterwards.");
+        goingDown = "reboot";
+        setTimeout(poll, 800);
+      })
+      .catch(function (e) { resetMsg(e.message, true); });
+  });
+  var authMode = "pam";
 
   function poll() {
     fetch("api/system", { credentials: "same-origin" }).then(function (r) {
@@ -148,6 +214,8 @@
       document.querySelector("main").innerHTML = '<section class="panel"><p class="error">Only administrators (members of wheel or sudo) can use this page.</p><p><a href="./">Back to the consoles</a></p></section>';
       return;
     }
+    authMode = m.auth_mode;
+    if (m.auth_mode !== "pam") document.querySelector('#reset-form input[name="admin_password"]').closest("label").hidden = true;
     poll();
     if (m.auth_mode === "pam") loadUsers(); else $("users-panel").hidden = true;
     setInterval(function () { if (!document.hidden) poll(); }, 2000);

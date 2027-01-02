@@ -172,7 +172,7 @@
       count[k]++;
     });
     var names = order.map(function (k) { return count[k] > 1 ? k + " \u00d7" + count[k] : k; });
-    return '<span class="badge watchers" tabindex="0" title="Watching: ' + esc(names.join(", ")) + '">' + list.length + " watching</span>";
+    return '<span class="badge watchers" tabindex="0" title="' + esc(names.join("\n")) + '">' + list.length + " watching</span>";
   };
 
   // Keep popovers (Transfer, Options, Power, Web ...) on screen at any zoom:

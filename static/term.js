@@ -157,7 +157,8 @@
     });
   }
   if (window.WCSnippets) {
-    window.WCSnippets.attach($("snippets-holder"), sendSnippet, function () { term.focus(); });
+    window.WCSnippets.attach($("snippets-holder"), function (lines, name) { $("opts").open = false; sendSnippet(lines, name); },
+      function () { term.focus(); }, true);
     $("btn-autoreply").addEventListener("click", function () {
       if (session && session.console_id) window.WCSnippets.editReplies(session.console_id, portId, function () { term.focus(); });
     });
@@ -383,6 +384,11 @@
   $("btn-restart-log").addEventListener("click", restartLog);
   $("logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveLog(); } });
   $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
+  // Files, Auto-replies and Upload script close the Menu (Snippets opens in place)
+  document.querySelector("#opts .tools-menu").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button");
+    if (b && !b.closest(".snip-inline")) $("opts").open = false;
+  });
   $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
   $("btn-script-stop").addEventListener("click", function () { if (script) script.stop(); });
   $("opt-linedelay").addEventListener("change", function () { opts.lineDelay = parseInt(this.value, 10); saveOpts(); });

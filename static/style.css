@@ -55,6 +55,7 @@ body.term { height: 100vh; display: flex; flex-direction: column; overflow: hidd
 .tb-title { font-family: "DejaVu Sans Mono", Menlo, monospace; font-size: 14px; font-weight: 600; white-space: pre; }
 .tb-group { display: inline-flex; gap: 6px; align-items: center; padding-left: 10px; border-left: 1px solid var(--line); }
 .tb-spacer { flex: 1; }
+#toolbar > .tb-spacer + .tb-group { margin-left: auto; }
 .tb-check { font-size: 13px; display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 #opts { position: relative; }
 #opts summary { list-style: none; }
@@ -64,6 +65,15 @@ body.term { height: 100vh; display: flex; flex-direction: column; overflow: hidd
 #opts hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 2px 0; }
 .edit-menu { display: flex; flex-direction: column; gap: 6px; }
 .edit-menu button { display: flex; justify-content: space-between; gap: 16px; text-align: left; }
+#opts .tools-menu > span { display: contents; }
+#opts .tools-menu > span[hidden] { display: none; }
+#opts .tools-menu > span > button, .snip-inline > summary { width: 100%; box-sizing: border-box; }
+.snip-inline > summary { list-style: none; text-align: left; }
+.snip-inline > summary::-webkit-details-marker { display: none; }
+.snip-inline > summary::after { content: " \25B8"; color: var(--muted); }
+.snip-inline[open] > summary::after { content: " \25BE"; }
+#opts .snip-inline .menu { position: static; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 0 0 0 10px; border: none; box-shadow: none; background: none; min-width: 0; max-height: 40vh; overflow: auto; }
+#opts .snip-inline .menu button { text-align: left; }
 .edit-menu kbd { font: 11px ui-monospace, monospace; color: var(--muted); }
 #opts .menu label.tb-check { justify-content: flex-start; }
 #notice { padding: 6px 12px; font-size: 13px; background: #23303f; border-bottom: 1px solid var(--line); }
@@ -260,6 +270,9 @@ pre.tool-out { background: #0b0e14; border: 1px solid var(--line); border-radius
 
 /* ---------- quick connect ---------- */
 .quick-form { display: flex; align-items: flex-end; gap: 12px; margin: 4px 0 12px; }
+.quick-form[hidden] { display: none; }
+.buttons-row { margin-top: 10px; gap: 14px; }
+#reset-form label.tb-check { color: var(--text); }
 .quick-form > label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .quick-row { display: flex; gap: 6px; }
 .quick-form .error { font-size: 13px; align-self: center; }

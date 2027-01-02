@@ -40,7 +40,7 @@ your laptop.
 * **File share for firmware and configs:** TFTP, HTTP, FTP, SFTP/SCP and NFS for
   devices, and XMODEM / YMODEM / ZMODEM over serial for recovering switches
 * **Logins with Linux accounts**, and a **System page** for admins: update, reboot,
-  shut down
+  shut down, power button behavior, and **System Default** to start over
 
 ```
  browser ──HTTPS──▶ lighttpd :443 ──┬── static UI (/opt/webconsole/static)
@@ -237,6 +237,8 @@ under each port on the page; no restart needed.
   with nothing selected still goes to the device, so a selection left on screen takes
   the first Ctrl+C; press it again to interrupt. Right-click Copy and Paste work too,
   and on a Mac Cmd+C / Cmd+V.
+* **Menu** also holds **Files** (SSH), **Snippets**, **Auto-replies** and **Upload
+  script**; Snippets opens its list right in the menu.
 * **Upload script** sends a text file one line at a time, with a pause between lines
   (Menu, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
@@ -702,7 +704,29 @@ runs as root.
 **Install updates** and the update-and-reboot/shut-down buttons also update webconsole
 when a new version is out, and **Check for updates** checks it too. When an admin
 opens a page, the box checks for a new webconsole version at most once a day (one
-`git fetch`). If there is one, admins see **Update available** in the header.
+`git fetch`). If there is one, admins see **Update available** in the header. Untick
+**Check for new versions automatically** to stop that; the buttons still work.
+
+**Power button** (and **Reboot key**, on keyboards and boxes that have one and systemd
+247+) sets what the box does when it's pressed: shut down, reboot, suspend or do
+nothing. It's written to `/etc/systemd/logind.conf.d/50-webconsole.conf`, which wins
+over `/etc/systemd/logind.conf` (the folder is created if it's missing), and logind
+picks it up at once. Holding the power button for several seconds still forces the box
+off, and most PCs' reset button resets the hardware directly, so it can't be changed.
+
+**System Default** returns webconsole to a fresh install: it deletes saved console
+connections, snippets, auto-replies, scans and saved scans, the file share's files, the
+box's SSH keys, NetworkManager's Ethernet and Wi-Fi connection profiles, console users
+(accounts made on the System page are deleted; other accounts only leave the group)
+and the logs, then reboots. NetworkManager makes its automatic "Wired connection"
+profiles again at boot. The uplink's profile stays unless you tick **Also delete the
+uplink's connection profile** (a static address or Wi-Fi uplink is then gone, so have a
+local keyboard and screen handy). **Also reset settings** puts `webconsole.env` back to
+the defaults (keeping the backend port) and removes port labels, this site's presets
+and the power button setting. Administrator accounts, the HTTPS certificate and
+webconsole itself stay. It asks for your own password. Installs from before 0.7.20
+need `sudo ./install.sh` once (for the polkit rule) before the power button and System
+Default work.
 
 **Update webconsole** updates the app itself from the git clone you installed from
 (its path is kept in `/etc/webconsole/source.conf`). It runs `git pull --ff-only` as the

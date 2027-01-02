@@ -1488,9 +1488,38 @@ async def api_system_action(request):
     if err is not None:
         return err
     action = request.match_info["action"]
-    user, ip = client_identity(request, request.app["hub"].cfg)
+    cfg = request.app["hub"].cfg
+    user, ip = client_identity(request, cfg)
+    data = await _body(request)
+    if action == "settings":
+        try:
+            s = system.save_settings(data)
+        except OSError as e:
+            return _json_error("couldn't save: %s" % e, 500)
+        log.info("%s@%s changed system settings: %s", user, ip, s)
+        return web.json_response({"ok": True, "settings": s})
+    if action == "logind":
+        key, val = str(data.get("key") or ""), str(data.get("value") or "")
+        if key not in system.LOGIND_KEYS or val not in system.LOGIND_VALUES:
+            return _json_error("unknown button setting")
+        action = "logind-%s-%s" % (key, val)
+    elif action == "factory-reset":
+        pw = str(data.get("admin_password") or "")
+        if cfg.auth_mode == "pam":
+            if not pw:
+                return _json_error("enter your own password to confirm")
+            res = await auth.helper_check(cfg.auth_socket, user, pw)
+            if not res.get("ok"):
+                log.warning("%s@%s System Default refused: wrong password", user, ip)
+                return _json_error("that password isn't right", 403)
+        action = "factory-reset" + ("-uplink" if data.get("uplink") else "") + ("-env" if data.get("env") else "")
+    elif action not in system.ACTIONS:
+        return _json_error("unknown action", 404)
     ok, msg = await system.start(action)
     log.warning("%s@%s requested system action %s: %s", user, ip, action, msg)
+    if ok and action.startswith("factory-reset"):
+        for s in list(request.app["hub"].sessions.values()):
+            await s.broadcast_status("%s is resetting the console server to System Default; it will reboot" % user)
     if ok and action in ("reboot", "poweroff", "update-reboot", "update-poweroff"):
         for s in list(request.app["hub"].sessions.values()):
             note = "The console server is going down (%s by %s)" % (system.ACTIONS[action].lower(), user)

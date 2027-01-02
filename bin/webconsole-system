@@ -3,7 +3,9 @@
 # console for administrators. Actions: check update update-reboot
 # update-poweroff reboot poweroff (the OS), app-check app-update (webconsole
 # itself, from the git clone it was installed from), nfs-ro nfs-rw nfs-off
-# (export the file share folder over NFS, or stop).
+# (export the file share folder over NFS, or stop), logind-<power|reboot>-<value>
+# (what the power button / reboot key does), factory-reset[-uplink][-env]
+# (System Default: wipe saved items and reboot).
 # Output goes to /var/log/webconsole/system.log.
 #
 # Everything is inside main(), so bash has read the whole script before it
@@ -174,8 +176,115 @@ nfs_unexport() {
     echo "Stopped exporting $dir over NFS"
 }
 
+# ------------------------------------------------------------- power button
+# HandlePowerKey / HandleRebootKey in a drop-in, which wins over logind.conf.
+LOGIND_DROPIN=/etc/systemd/logind.conf.d/50-webconsole.conf
+logind_set() {   # key value
+    local key=$1 val=$2 tmp
+    mkdir -p "$(dirname "$LOGIND_DROPIN")"
+    tmp=$(mktemp)
+    {
+        echo "# Set from the webconsole System page."
+        echo "[Login]"
+        grep -E '^Handle(Power|Reboot)Key=' "$LOGIND_DROPIN" 2>/dev/null | grep -v "^$key="
+        echo "$key=$val"
+    } > "$tmp"
+    install -m 0644 "$tmp" "$LOGIND_DROPIN"; rm -f "$tmp"
+    # logind reloads its settings on SIGHUP (systemd 230 and newer)
+    systemctl kill -s HUP systemd-logind && echo "$key=$val (in $LOGIND_DROPIN)"
+}
+
+# ------------------------------------------------------------- System Default
+ENV_FILE=/etc/webconsole/webconsole.env
+envval() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -1 | sed 's/^"\(.*\)"$/\1/'; }
+
+factory_reset() {   # words: uplink env
+    local opts=" $* " state grp u keep dev uuid type name src port logdir share d
+    state=$(envval WEBCONSOLE_STATE_DIR); state=${state:-/var/lib/webconsole}
+    case "$state" in /var/lib/?*|/srv/?*|/opt/?*) ;; *) echo "Refusing: unexpected state folder $state"; return 1 ;; esac
+    # this log is wiped with the others below; keep the reset's own lines
+    local rlog; rlog=$(mktemp)
+    exec >"$rlog" 2>&1
+    echo "Options:${opts% }"
+    share=$(share_dir)
+    echo "Stopping webconsole"
+    systemctl stop webconsole
+    nfs_unexport
+    # Saved console connections, snippets, auto-replies, scans and saved scans,
+    # file share files and settings, the box's SSH keys and known hosts.
+    find "$state" -mindepth 1 -maxdepth 1 -exec rm -rf {} + && echo "Emptied $state"
+    case "$share" in
+        "$state"/*) ;;
+        *) echo "Left $share alone: it's a share folder outside $state (WEBCONSOLE_SHARE_DIR)" ;;
+    esac
+    # Console users: accounts made on the System page are deleted; other
+    # Linux accounts are only taken out of the group.
+    grp=$(envval WEBCONSOLE_USERS_GROUP); grp=${grp:-webconsole-users}
+    for u in $(getent group "$grp" | cut -d: -f4 | tr ',' ' '); do
+        if [ "$(getent passwd "$u" | cut -d: -f5)" = "webconsole user" ]; then
+            userdel "$u" && echo "Deleted console user $u"
+        else
+            gpasswd -d "$u" "$grp" >/dev/null && echo "Took $u out of $grp"
+        fi
+    done
+    # Network connection profiles (Ethernet and Wi-Fi). The uplink's stays
+    # unless asked, so the box can be reached after the reboot.
+    if command -v nmcli >/dev/null; then
+        keep=
+        if [ "${opts#* uplink }" = "$opts" ]; then
+            for dev in $(ip -o route show default | grep -v linkdown | sed -n 's/.* dev \([^ ]*\).*/\1/p'); do
+                keep="$keep $(nmcli -g GENERAL.CON-UUID device show "$dev" 2>/dev/null)"
+            done
+        fi
+        for uuid in $(nmcli -g UUID connection show); do
+            type=$(nmcli -g connection.type connection show "$uuid" 2>/dev/null)
+            name=$(nmcli -g connection.id connection show "$uuid" 2>/dev/null)
+            case "$type" in 802-3-ethernet|802-11-wireless) ;; *) continue ;; esac
+            case " $keep " in *" $uuid "*) echo "Kept $name (the uplink)"; continue ;; esac
+            nmcli connection delete "$uuid" >/dev/null && echo "Deleted network connection $name"
+        done
+        # let NetworkManager make its "Wired connection N" profiles again at boot
+        rm -f /var/lib/NetworkManager/no-auto-default.state
+    fi
+    if [ "${opts#* env }" != "$opts" ]; then
+        src=$(sed -n 's/^SRC=//p' /etc/webconsole/source.conf 2>/dev/null | tail -1)
+        if [ -f "$src/deploy/etc/webconsole.env" ]; then
+            port=$(envval WEBCONSOLE_PORT)
+            install -m 0644 "$src/deploy/etc/webconsole.env" "$ENV_FILE"
+            [ -n "$port" ] && sed -i "s/^WEBCONSOLE_PORT=.*/WEBCONSOLE_PORT=$port/" "$ENV_FILE"
+            echo "Settings in $ENV_FILE are back to the defaults (backend port $port kept)"
+        else
+            echo "Couldn't find the default settings file (install folder unknown); $ENV_FILE is unchanged"
+        fi
+        echo '{}' > /etc/webconsole/aliases.json && echo "Cleared port labels (aliases.json)"
+        rm -f /etc/webconsole/presets.json && echo "Removed this site's presets (presets.json)"
+        rm -f "$LOGIND_DROPIN" && echo "Power button settings are back to the system's"
+    fi
+    # Session logs last (this log is among them), then start a fresh one.
+    logdir=/var/log/webconsole
+    if grep -q '^WEBCONSOLE_LOG_DIR=' "$ENV_FILE" 2>/dev/null; then logdir="$logdir $(envval WEBCONSOLE_LOG_DIR)"; fi
+    for d in $logdir; do
+        case "$d" in /var/log/?*) find "$d" -mindepth 1 -delete ;; esac
+    done
+    exec >>"$LOG" 2>&1
+    stamp "Reset to System Default (requested from the web console)"
+    cat "$rlog"; rm -f "$rlog"
+    stamp "Reset to System Default finished; going to reboot now"
+    sleep 2
+    systemctl reboot
+}
+
 main() {
 case "$action" in
+    logind-power-*|logind-reboot-*)
+        k=${action#logind-}; v=${k#*-}; k=${k%%-*}
+        case "$v" in poweroff|reboot|suspend|ignore) ;; *) echo "unknown value $v"; exit 2 ;; esac
+        stamp "Setting the $k button to $v"
+        if [ "$k" = power ]; then logind_set HandlePowerKey "$v"; else logind_set HandleRebootKey "$v"; fi ;;
+    factory-reset|factory-reset-uplink|factory-reset-env|factory-reset-uplink-env)
+        stamp "Resetting to System Default (requested from the web console)"
+        w=${action#factory-reset}
+        factory_reset ${w//-/ } ;;
     nfs-ro|nfs-rw)
         stamp "File share NFS on (${action#nfs-})"
         nfs_export "${action#nfs-}" ;;

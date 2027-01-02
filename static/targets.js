@@ -265,6 +265,11 @@
     n.style.height = n.scrollHeight + 2 + "px";
   }
 
+  function hideForm() {
+    form.hidden = true;
+    if ($("quick-form")) $("quick-form").hidden = false;
+  }
+
   function showForm(t) {
     form.reset();
     $("target-form-msg").textContent = "";
@@ -290,6 +295,7 @@
     $("preset-row").hidden = !!t || !presets.length;
     form.querySelector('[data-act="connect"]').hidden = !!t;
     form.hidden = false;
+    if ($("quick-form")) $("quick-form").hidden = true;  // one form at a time
     growNotes();
     form.host.focus();
   }
@@ -336,7 +342,7 @@
     else if (d.id) req = api("PUT", "api/targets/" + encodeURIComponent(d.id), d);
     else req = api("POST", "api/targets", d);
     req.then(function (r) {
-      form.hidden = true;
+      hideForm();
       refresh();
       if (lastAct !== "save") openTerminal(r.target.id, "control");
     }).catch(function (e) { msg.textContent = e.message; });
@@ -379,7 +385,7 @@
     growNotes();
     (p.host ? form.password : form.host).focus();
   });
-  $("target-cancel").addEventListener("click", function () { form.hidden = true; });
+  $("target-cancel").addEventListener("click", hideForm);
   $("new-target").addEventListener("click", function () { showForm(null); });
 
   // ------------------------------------------------------------- quick connect

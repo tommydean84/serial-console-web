@@ -142,6 +142,11 @@ if have exportfs; then
     exportfs -u "*:/var/lib/webconsole/share" 2>/dev/null || true
 fi
 rm -f /etc/sysctl.d/60-webconsole-ping.conf
+# power button settings made on the System page
+if [ -f /etc/systemd/logind.conf.d/50-webconsole.conf ]; then
+    rm -f /etc/systemd/logind.conf.d/50-webconsole.conf
+    systemctl kill -s HUP systemd-logind 2>/dev/null || true
+fi
 
 # ---------------------------------------------------------------- spare Ethernet ports
 if have nmcli; then

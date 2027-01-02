@@ -32,10 +32,6 @@
   </span>
 
 
-  <span class="tb-group" id="files-group" hidden>
-    <button id="btn-files" class="secondary">Files</button>
-  </span>
-
   <span class="tb-group" id="power-group" hidden>
     <details id="power-menu" class="power-menu">
       <summary class="btn secondary">Power</summary>
@@ -62,9 +58,6 @@
   </span>
 
   <span class="tb-group" id="script-group">
-    <span id="snippets-holder"></span>
-    <button id="btn-autoreply" class="secondary" hidden title="Have this box answer prompts for you, e.g. Press RETURN or --More--">Auto-replies</button>
-    <button id="btn-script" class="secondary" title="Send a text file of commands, one line at a time">Upload script</button>
     <span id="xfer-group" hidden>
       <details id="xfer-menu" class="power-menu">
         <summary class="btn secondary" title="Send or receive a file over this serial line (XMODEM, YMODEM, ZMODEM)">Transfer</summary>
@@ -99,7 +92,7 @@
 
   <span class="tb-group">
     <details id="opts">
-      <summary class="btn secondary" title="Copy, paste, find, clear screen and terminal options">Menu</summary>
+      <summary class="btn secondary" title="Copy, paste, find, clear screen, files, snippets, auto-replies, scripts and terminal options">Menu</summary>
       <div class="menu">
         <div class="edit-menu">
           <button type="button" class="secondary" data-edit="copy">Copy <kbd>Ctrl+Shift+C</kbd></button>
@@ -108,6 +101,14 @@
           <button type="button" class="secondary" data-edit="find">Find <kbd>Ctrl+Shift+F</kbd></button>
           <button type="button" class="secondary" data-edit="clear" title="The log isn't affected">Clear screen <kbd>Ctrl+Shift+L</kbd></button>
         </div>
+        <hr>
+        <div class="edit-menu tools-menu">
+          <span id="files-group" hidden><button type="button" id="btn-files" class="secondary">Files</button></span>
+          <span id="snippets-holder"></span>
+          <button type="button" id="btn-autoreply" class="secondary" hidden title="Have this box answer prompts for you, e.g. Press RETURN or --More--">Auto-replies</button>
+          <button type="button" id="btn-script" class="secondary" title="Send a text file of commands, one line at a time">Upload script&hellip;</button>
+        </div>
+        <hr>
         <label class="tb-check" title="Text you select with the mouse goes to the clipboard. Ctrl+C also copies selected text; with nothing selected it goes to the device."><input type="checkbox" id="opt-copysel"> Copy on select</label>
         <hr>
         <label>Enter sends
