@@ -201,15 +201,85 @@
     Array.prototype.forEach.call(bar.querySelectorAll("input[type=checkbox]"), function (c) {
       c.addEventListener("change", function () { find(false, true); q.focus(); });
     });
-    term.attachCustomKeyEventHandler(function (e) {
-      if (e.type === "keydown" && e.ctrlKey && e.shiftKey && (e.key === "F" || e.key === "f")) { open(); return false; }
-      return true;
-    });
     return { open: open, close: close };
+  }
+
+  // ------------------------------------------------------------ copy / paste
+  function legacyCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+    return ok;
+  }
+  function copyText(text) {
+    if (!text) return Promise.resolve(false);
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  // Copy, paste, select all, clear and find for a terminal, with shortcuts:
+  // Ctrl+Shift+C copy, Ctrl+C copy when text is selected (otherwise it goes to
+  // the device), Ctrl+Shift+V paste (the browser's own), Ctrl+Shift+A select
+  // all, Ctrl+Shift+L clear screen, Ctrl+Shift+F find. o: {search,
+  // copyOnSelect() -> bool, note(text, isError)}.
+  function attachEdit(term, host, o) {
+    o = o || {};
+    var note = o.note || function () {};
+    function copy(quiet) {
+      // without the blank rows and trailing spaces a full-screen selection picks up
+      var s = term.getSelection().replace(/[ \t]+$/gm, "").replace(/\n+$/, "");
+      if (!s) { if (!quiet) note("Nothing selected. Drag over text, or use Select all."); return; }
+      copyText(s).then(function (ok) {
+        if (!ok) note("The browser didn\u2019t allow copying. Right-click the selection and choose Copy.", true);
+        else if (!quiet) note("Copied " + s.length + " character" + (s.length === 1 ? "" : "s") + ".");
+      });
+    }
+    function paste() {
+      if (!(navigator.clipboard && navigator.clipboard.readText && window.isSecureContext)) {
+        note("This browser doesn\u2019t let pages read the clipboard. Press Ctrl+Shift+V or Shift+Insert in the terminal.", true);
+        return;
+      }
+      navigator.clipboard.readText().then(function (t) {
+        if (t) term.paste(t);
+        term.focus();
+      }, function () { note("The browser didn\u2019t allow it. Press Ctrl+Shift+V or Shift+Insert in the terminal.", true); });
+    }
+    function selectAll() {
+      term.selectAll();
+      if (o.copyOnSelect && o.copyOnSelect()) copy(true);
+    }
+    function clear() { term.clear(); term.focus(); }
+    function find() { if (o.search) o.search.open(); }
+    // Copy on select: whatever the mouse selects goes to the clipboard.
+    host.addEventListener("mouseup", function () {
+      setTimeout(function () {
+        if (o.copyOnSelect && o.copyOnSelect() && term.hasSelection()) copy(true);
+      }, 0);
+    });
+    term.attachCustomKeyEventHandler(function (e) {
+      if (e.type !== "keydown" || !e.ctrlKey || e.altKey || e.metaKey) return true;
+      var k = (e.key || "").toLowerCase();
+      var act = null;
+      if (e.shiftKey) act = { c: copy, a: selectAll, l: clear, f: o.search ? find : null }[k];
+      else if (k === "c" && term.hasSelection()) act = function () { copy(); term.clearSelection(); };
+      if (!act) return true;
+      e.preventDefault();   // e.g. Ctrl+Shift+C would open the browser's developer tools
+      act();
+      return false;
+    });
+    return { copy: function () { copy(); }, paste: paste, selectAll: selectAll, clear: clear, find: find };
   }
 
   window.WCTools = {
     Transcript: Transcript, defaultName: defaultName, cleanName: cleanName, bindNameBox: bindNameBox,
-    download: download, readScript: readScript, runLines: runLines, attachSearch: attachSearch
+    download: download, readScript: readScript, runLines: runLines, attachSearch: attachSearch,
+    attachEdit: attachEdit, copyText: copyText
   };
 })();

@@ -59,8 +59,6 @@
     <input id="logname" class="logname">
     <button id="btn-save" class="secondary" title="Download everything received since this tab opened or the log was restarted">Save log</button>
     <button id="btn-restart-log" class="secondary" title="Start the log over: Save log will only include output from now on">Restart log</button>
-    <button id="btn-clear" class="secondary" title="Clear the screen (the log isn't affected)">Clear screen</button>
-    <button id="btn-find" class="secondary" title="Find text in the scrollback (Ctrl+Shift+F)">Find</button>
   </span>
 
   <span class="tb-group" id="script-group">
@@ -101,8 +99,17 @@
 
   <span class="tb-group">
     <details id="opts">
-      <summary class="btn secondary">Options</summary>
+      <summary class="btn secondary" title="Copy, paste, find, clear screen and terminal options">Menu</summary>
       <div class="menu">
+        <div class="edit-menu">
+          <button type="button" class="secondary" data-edit="copy">Copy <kbd>Ctrl+Shift+C</kbd></button>
+          <button type="button" class="secondary" data-edit="paste">Paste <kbd>Ctrl+Shift+V</kbd></button>
+          <button type="button" class="secondary" data-edit="selectAll">Select all <kbd>Ctrl+Shift+A</kbd></button>
+          <button type="button" class="secondary" data-edit="find">Find <kbd>Ctrl+Shift+F</kbd></button>
+          <button type="button" class="secondary" data-edit="clear" title="The log isn't affected">Clear screen <kbd>Ctrl+Shift+L</kbd></button>
+        </div>
+        <label class="tb-check" title="Text you select with the mouse goes to the clipboard. Ctrl+C also copies selected text; with nothing selected it goes to the device."><input type="checkbox" id="opt-copysel"> Copy on select</label>
+        <hr>
         <label>Enter sends
           <select id="opt-enter">
             <option value="cr">CR (\r)</option>

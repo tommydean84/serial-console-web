@@ -15,8 +15,8 @@ your laptop.
 * Baud 300 to 4M, any data bits / parity / stop bits, RTS-CTS or XON-XOFF flow control
 * xterm.js terminal per tab (bundled, works with no internet access)
 * **Send BREAK** (250 ms to 2 s) and the Solaris **alternate break** (`Enter ~ Ctrl-B`)
-* **Save log**, **Restart log**, **Clear screen**, **Find** in the scrollback and a log
-  file name box on every terminal
+* **Save log**, **Restart log** and a log file name box on every terminal; **Menu** has
+  Copy, Paste, Select all, Find in the scrollback and Clear screen, with shortcuts
 * **Upload script:** send a text file of commands, one line at a time
 * **Snippets:** saved commands grouped by device type, sent from a menu
 * **Auto-replies:** the box answers prompts like `Press RETURN to get started` or `--More--`
@@ -222,13 +222,26 @@ under each port on the page; no restart needed.
   remembered per port in your browser; the **×** in the box (or Esc) clears it.
   **Restart log** drops what's been captured so far, so the next
   **Save log** only has output from that point on (a dim "log restarted" line marks the
-  spot on screen). **Clear screen** only clears the screen, not the log. The box's own
-  session logs in `/var/log/webconsole` aren't affected by either.
+  spot on screen). The box's own session logs in `/var/log/webconsole` aren't affected.
+* **Menu** (top right) has the editing commands and the terminal options:
+
+  | | Shortcut |
+  |---|---|
+  | Copy | Ctrl+Shift+C, or Ctrl+C while text is selected |
+  | Paste | Ctrl+Shift+V or Shift+Insert |
+  | Select all | Ctrl+Shift+A |
+  | Find | Ctrl+Shift+F |
+  | Clear screen (not the log) | Ctrl+Shift+L |
+
+  **Copy on select** (on by default) copies whatever you select with the mouse. Ctrl+C
+  with nothing selected still goes to the device, so a selection left on screen takes
+  the first Ctrl+C; press it again to interrupt. Right-click Copy and Paste work too,
+  and on a Mac Cmd+C / Cmd+V.
 * **Upload script** sends a text file one line at a time, with a pause between lines
-  (Options, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
+  (Menu, 100 ms to 2 s). Lines starting with `#` are comments and are skipped. You
   confirm first, and **Stop** halts it. It doesn't wait for prompts, so use a longer
   pause for slow commands.
-* **Find** (or Ctrl+Shift+F) searches the scrollback: Enter and Shift+Enter step through
+* **Find** searches the scrollback: Enter and Shift+Enter step through
   the matches, **Aa** matches case and **.\*** takes a regular expression. Esc closes it.
 * **Snippets** sends a saved command, or a block of them one line at a time with the
   script delay. A new box starts with a few for Cisco IOS, iDRAC racadm, iLO and Linux.
@@ -262,7 +275,9 @@ side. Each pane has a **Sync** box:
 * **Command box**: Enter sends a command to all Sync panes; several lines go out one at
   a time. **Upload script** and **Snippets** work the same way.
 
-Each pane has its own log name, **Save log**, **Restart log**, **Clear** and **Find**; the toolbar
+Each pane has its own log name, **Save log**, **Restart log** and an **Edit** menu (Copy,
+Paste, Select all, Find, Clear screen, with the same shortcuts; Copy on select is under
+Options); the toolbar
 has **Save all logs**, **Clear log names** (empties every pane's log name and forgets
 it), **Restart all logs** and **Clear all**. BREAK is always per pane.
 The **×** on a pane closes just that console (releasing control of it) and the others

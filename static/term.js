@@ -12,7 +12,7 @@
   var enc = new TextEncoder();
 
   // ---------------------------------------------------------------- options
-  var opts = { enter: "cr", bs: "del", font: 14, confirmBreak: true, timestamps: false, lineDelay: 300 };
+  var opts = { enter: "cr", bs: "del", font: 14, confirmBreak: true, timestamps: false, lineDelay: 300, copyOnSelect: true };
   try { Object.assign(opts, JSON.parse(localStorage.getItem(OPTS)) || {}); } catch (e) {}
   function saveOpts() { try { localStorage.setItem(OPTS, JSON.stringify(opts)); } catch (e) {} }
   $("opt-enter").value = opts.enter;
@@ -21,6 +21,7 @@
   $("opt-confirm-break").checked = opts.confirmBreak;
   $("opt-timestamps").checked = opts.timestamps;
   $("opt-linedelay").value = String(opts.lineDelay);
+  $("opt-copysel").checked = opts.copyOnSelect;
 
   // ---------------------------------------------------------------- terminal
   var term = new Terminal({
@@ -79,8 +80,20 @@
   // ---------------------------------------------------------------- Save log, scripts
   var T = window.WCTools;
   var search = T.attachSearch(term, $("terminal"));
-  if (search) $("btn-find").addEventListener("click", function () { search.open(); });
-  else $("btn-find").hidden = true;
+  // Copy / paste / select all / find / clear screen, in the Menu and as shortcuts
+  var edit = T.attachEdit(term, $("terminal"), {
+    search: search,
+    copyOnSelect: function () { return opts.copyOnSelect; },
+    note: function (text, err) { flash(text, false, err ? "error" : ""); }
+  });
+  if (!search) document.querySelector('[data-edit="find"]').hidden = true;
+  document.querySelector("#opts .edit-menu").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-edit]");
+    if (!b) return;
+    $("opts").open = false;
+    edit[b.getAttribute("data-edit")]();
+    if (b.getAttribute("data-edit") !== "find") term.focus();
+  });
   var transcript = new T.Transcript();
   var logKey = targetId ? "t:" + targetId : portId;
   T.bindNameBox($("logname"), logKey);
@@ -366,7 +379,6 @@
     retries = 0;
     connect(mode === "view" ? "view" : "control");
   });
-  $("btn-clear").addEventListener("click", function () { term.clear(); term.focus(); });
   $("btn-save").addEventListener("click", saveLog);
   $("btn-restart-log").addEventListener("click", restartLog);
   $("logname").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveLog(); } });
@@ -381,6 +393,7 @@
   });
   $("opt-confirm-break").addEventListener("change", function () { opts.confirmBreak = this.checked; saveOpts(); });
   $("opt-timestamps").addEventListener("change", function () { opts.timestamps = this.checked; saveOpts(); });
+  $("opt-copysel").addEventListener("change", function () { opts.copyOnSelect = this.checked; saveOpts(); });
 
   window.addEventListener("beforeunload", function (e) {
     if (!window.WCLeaving && ws && ws.readyState === 1 && myRole === "control") { e.preventDefault(); e.returnValue = ""; }

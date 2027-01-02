@@ -7,7 +7,7 @@
   var OPTS = "webconsole.multiopts";
   var enc = new TextEncoder();
 
-  var opts = { enter: "cr", bs: "del", font: 13, confirmBreak: true, lineDelay: 300, layout: "auto", timestamps: false };
+  var opts = { enter: "cr", bs: "del", font: 13, confirmBreak: true, lineDelay: 300, layout: "auto", timestamps: false, copyOnSelect: true };
   var T = window.WCTools;
   try { Object.assign(opts, JSON.parse(localStorage.getItem(OPTS)) || {}); } catch (e) {}
   function saveOpts() { try { localStorage.setItem(OPTS, JSON.stringify(opts)); } catch (e) {} }
@@ -43,8 +43,14 @@
         '<input class="logname pane-logname">' +
         '<button class="secondary pane-save" title="Download everything this pane received since it opened or its log was restarted">Save log</button>' +
         '<button class="secondary pane-restart-log" title="Start this pane\'s log over: Save log will only include output from now on">Restart log</button>' +
-        '<button class="secondary pane-clear" title="Clear this pane\'s screen">Clear</button>' +
-        '<button class="secondary pane-find" title="Find text in this pane\'s scrollback (Ctrl+Shift+F)">Find</button>' +
+        '<details class="power-menu pane-edit"><summary class="btn secondary" title="Copy, paste, select all, find, clear screen">Edit</summary>' +
+          '<div class="menu edit-menu">' +
+            '<button type="button" class="secondary" data-edit="copy">Copy <kbd>Ctrl+Shift+C</kbd></button>' +
+            '<button type="button" class="secondary" data-edit="paste">Paste <kbd>Ctrl+Shift+V</kbd></button>' +
+            '<button type="button" class="secondary" data-edit="selectAll">Select all <kbd>Ctrl+Shift+A</kbd></button>' +
+            '<button type="button" class="secondary" data-edit="find">Find <kbd>Ctrl+Shift+F</kbd></button>' +
+            '<button type="button" class="secondary" data-edit="clear" title="The log isn\'t affected">Clear screen <kbd>Ctrl+Shift+L</kbd></button>' +
+          '</div></details>' +
         '<button class="danger pane-break" title="Send BREAK (500 ms)">BREAK</button>' +
         '<button class="secondary pane-control"></button>' +
         '<button class="secondary pane-reconnect" hidden>Reconnect</button>' +
@@ -67,8 +73,25 @@
     this.term.loadAddon(this.fit);
     this.term.open(this.q(".pane-term"));
     this.search = T.attachSearch(this.term, this.q(".pane-term"));
-    if (this.search) this.q(".pane-find").addEventListener("click", function () { self.search.open(); });
-    else this.q(".pane-find").hidden = true;
+    var noteTimer = null;
+    this.edit = T.attachEdit(this.term, this.q(".pane-term"), {
+      search: this.search,
+      copyOnSelect: function () { return opts.copyOnSelect; },
+      note: function (text, err) {
+        var m = self.q(".pane-msg");
+        self.msg(esc(text), err ? "error" : "");
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(function () { if (m.textContent === text) self.msg(""); }, 4000);
+      }
+    });
+    if (!this.search) this.q('[data-edit="find"]').hidden = true;
+    this.q(".pane-edit .menu").addEventListener("click", function (ev) {
+      var b = ev.target.closest("button[data-edit]");
+      if (!b) return;
+      self.q(".pane-edit").open = false;
+      self.edit[b.getAttribute("data-edit")]();
+      if (b.getAttribute("data-edit") !== "find") self.term.focus();
+    });
     if (window.ResizeObserver) {
       this.resizeObs = new ResizeObserver(function () { self.refit(); });
       this.resizeObs.observe(this.q(".pane-term"));
@@ -102,7 +125,6 @@
       self.restartLog();
     });
     this.q(".pane-close").addEventListener("click", function () { self.close(); });
-    this.q(".pane-clear").addEventListener("click", function () { self.term.clear(); self.term.focus(); });
     this.q(".pane-max").addEventListener("click", function () {
       var on = !el.classList.contains("maximized");
       panes.forEach(function (p) { p.el.classList.remove("maximized"); });
@@ -406,6 +428,7 @@
   $("opt-linedelay").value = String(opts.lineDelay);
   $("opt-confirm-break").checked = opts.confirmBreak;
   $("opt-timestamps").checked = opts.timestamps;
+  $("opt-copysel").checked = opts.copyOnSelect;
   $("layout").value = opts.layout;
 
   $("opt-enter").addEventListener("change", function () { opts.enter = this.value; saveOpts(); });
@@ -423,6 +446,7 @@
   $("sync-none").addEventListener("click", function () { panes.forEach(function (p) { p.setSync(false); }); updateCounts(); });
   $("cmd-send").addEventListener("click", sendCommand);
   $("opt-timestamps").addEventListener("change", function () { opts.timestamps = this.checked; saveOpts(); });
+  $("opt-copysel").addEventListener("change", function () { opts.copyOnSelect = this.checked; saveOpts(); });
   $("btn-script").addEventListener("click", function () { $("script-file").value = ""; $("script-file").click(); });
   $("script-file").addEventListener("change", function () { if (this.files[0]) startScript(this.files[0]); });
   $("btn-stop").addEventListener("click", function () { if (run) run.stop(); });
